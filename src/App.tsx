@@ -150,6 +150,8 @@ function App() {
   const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
+  // Tamaño en cm: puntadas / ct * 2,54 cm/pulgada
+  const cm = (puntadas: number) => ((puntadas / patron.telaCt) * 2.54).toLocaleString('es-ES', {maximumFractionDigits: 1})
 
   return (
     <main className="labor">
@@ -162,7 +164,7 @@ function App() {
         <div>
           <h2>{patron.titulo}</h2>
           <span className="dato">
-            {patron.ancho} × {patron.alto} · {patron.telaCt}ct · {patron.hilos.length} hilos
+            {patron.ancho} × {patron.alto} ({cm(patron.ancho)} × {cm(patron.alto)} cm) · {patron.telaCt}ct · {patron.hilos.length} hilos
           </span>
         </div>
 
