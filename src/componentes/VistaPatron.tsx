@@ -339,7 +339,8 @@ export function VistaPatron({
     while (true) {
       if (x >= 0 && y >= 0 && x < patron.ancho && y < patron.alto) {
         const i = y * patron.ancho + x
-        if (patron.celdas[i] !== 0 || patron.parcialEn[i] !== 0) { // también las parciales
+        const hiloCelda = patron.celdas[i] || patron.parcialEn[i]
+				if (hiloCelda !== 0 && (hiloActivo === null || hiloCelda === hiloActivo)) {
           // La primera celda con puntada decide: si estaba sin hacer, el trazo marca; si no, desmarca
           if (t.valor === null) t.valor = t.copia[i] ? 0 : 1
           indices.push(i)
