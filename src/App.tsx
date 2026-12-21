@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from 'react'
 import { leerOxs } from './oxs/leerOxs'
 import type { Patron } from './oxs/tipos'
+import { VistaPatron } from './componentes/VistaPatron'
 
 function App() {
   // useState guarda datos que, al cambiar, vuelven a dibujar la pantalla
@@ -29,6 +30,10 @@ function App() {
             {patron.ancho} × {patron.alto} · {patron.telaCt}ct ·{' '}
             {patron.celdas.filter((c) => c > 0).length} puntadas
           </p>
+          {/* NUEVO: el patrón dibujado, dentro de una caja con barras de desplazamiento */}
+          <div style={{ overflow: 'auto', maxHeight: '70vh', border: '1px solid #ccc' }}>
+            <VistaPatron patron={patron} />
+          </div>
           <ol>
             {patron.hilos.map((h) => (
               <li key={h.numero}>
