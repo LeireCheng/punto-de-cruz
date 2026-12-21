@@ -3,6 +3,6 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: '/punto-de-cruz',
+  base: '/punto-de-cruz/',
   plugins: [react()],
 })
