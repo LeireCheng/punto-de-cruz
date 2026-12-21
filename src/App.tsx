@@ -1,9 +1,11 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { leerOxs } from './oxs/leerOxs'
 import type { Patron } from './oxs/tipos'
-import { VistaPatron } from './componentes/VistaPatron'
+import { VistaPatron, type ControlVista } from './componentes/VistaPatron'
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
+
+const MAX_HISTORIAL = 50 // NUEVO: cuántos pasos se pueden deshacer
 
 function App() {
   // useState guarda datos que, al cambiar, vuelven a dibujar la pantalla
@@ -13,6 +15,10 @@ function App() {
   const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
   const [labores, setLabores] = useState<Labor[]>([]) // labores guardadas
   const [hiloActivo, setHiloActivo] = useState<number | null>(null) // hilo resaltado
+  // NUEVO: historial para deshacer: copias del progreso de antes de cada cambio
+  const [historial, setHistorial] = useState<Uint8Array[]>([])
+  // NUEVO: el "mando a distancia" de la vista del patrón (zoom y encajar)
+  const control = useRef<ControlVista>(null)
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -26,9 +32,15 @@ function App() {
     navigator.storage?.persist?.()
   }, [])
 
+  // NUEVO: guarda ya el progreso de la labor abierta (sin esperar los 300 ms)
+  async function guardarAhora() {
+    if (laborId) await db.labores.update(laborId, { hechas, actualizado: Date.now() })
+  }
+
   // abre un patrón. Si ya estaba guardado, recupera su progreso.
   async function abrir(texto: string) {
     try {
+      await guardarAhora() // NUEVO: por si veníamos de otra labor
       const nuevo = leerOxs(texto)
       const id = await huella(texto)
       const guardada = await db.labores.get(id)
@@ -45,6 +57,7 @@ function App() {
       setHechas(guardada ? guardada.hechas : new Uint8Array(nuevo.ancho * nuevo.alto))
       setLaborId(id)
       setHiloActivo(null) // al abrir otro patrón no hay hilo resaltado
+      setHistorial([]) // NUEVO: el historial es de cada labor
       setError('')
       await recargarLista()
     } catch (err) {
@@ -57,19 +70,23 @@ function App() {
     if (archivo) await abrir(await archivo.text())
   }
 
-  // NUEVO: guardado con espera. Al arrastrar el dedo, hechas cambia muchas veces por segundo;
-  // en vez de escribir en la base de datos cada vez, esperamos a que pasen 300 ms sin cambios.
-  // Si llega otro cambio antes, la función de limpieza (return) cancela el temporizador anterior.
+  // NUEVO: volver a la lista de labores
+  async function volver() {
+    await guardarAhora()
+    await recargarLista()
+    setPatron(null)
+  }
+
+  // Guardado con espera: se guarda cuando pasan 300 ms sin cambios
   useEffect(() => {
     if (!laborId) return
     const temporizador = setTimeout(async () => {
       await db.labores.update(laborId, { hechas, actualizado: Date.now() })
-      await recargarLista() // así "Mis labores" muestra el número de puntadas actualizado
     }, 300)
     return () => clearTimeout(temporizador)
   }, [hechas, laborId])
 
-  // NUEVO: pone varias celdas a 1 (hechas) o a 0 (pendientes) de una vez
+  // Pone varias celdas a 1 (hechas) o a 0 (pendientes) de una vez
   function pintar(indices: number[], valor: number) {
     setHechas((anterior) => {
       if (indices.every((i) => anterior[i] === valor)) return anterior // nada cambia: no redibujar
@@ -79,57 +96,112 @@ function App() {
     })
   }
 
-  // NUEVO: borra todo el progreso de la labor abierta, tras pedir confirmación
+  // NUEVO: apunta en el historial cómo estaba el progreso antes de un cambio
+  function anotarEnHistorial(copiaAntes: Uint8Array) {
+    setHistorial((h) => [...h.slice(-(MAX_HISTORIAL - 1)), copiaAntes])
+  }
+
+  // NUEVO: vuelve al estado anterior al último cambio
+  function deshacer() {
+    const anterior = historial.at(-1)
+    if (!anterior) return
+    setHistorial((h) => h.slice(0, -1))
+    setHechas(anterior)
+  }
+
+  // Borra todo el progreso de la labor abierta, tras pedir confirmación
   function borrarTodo() {
     if (!patron) return
     const seguro = window.confirm(
-      `¿Seguro que quieres borrar todo lo marcado en "${patron.titulo}"? No se puede deshacer.`,
+      `¿Seguro que quieres borrar todo lo marcado en "${patron.titulo}"? ` +
+        'Podrás recuperarlo con Deshacer mientras no cierres la labor.',
     )
-    if (seguro) setHechas(new Uint8Array(patron.ancho * patron.alto))
+    if (!seguro) return
+    anotarEnHistorial(hechas) // NUEVO: así "borrar todo" también se puede deshacer
+    setHechas(new Uint8Array(patron.ancho * patron.alto))
   }
 
-  const total = patron ? patron.celdas.filter((c) => c > 0).length : 0
+  // ---------- NUEVO: pantalla de inicio (ninguna labor abierta) ----------
+  if (!patron) {
+    return (
+      <main className="inicio">
+        <h1>Punto de cruz</h1>
+        <h3>Mis labores</h3>
+        {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
+        <ul>
+          {labores.map((l) => (
+            <li key={l.id}>
+              <button onClick={() => abrir(l.oxs)}>{l.titulo}</button>{' '}
+              <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
+            </li>
+          ))}
+        </ul>
+        <p>
+          Importar patrón: <input type="file" accept=".oxs" onChange={alElegirArchivo} />
+        </p>
+        {error && <p style={{ color: 'red' }}>{error}</p>}
+      </main>
+    )
+  }
+
+  // ---------- NUEVO: pantalla de la labor: barra lateral + patrón ----------
+  const total = patron.celdas.filter((c) => c > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
+  const porcentaje = (100 * hechasTotal) / total
 
   return (
-    <main>
-      {/* lista de labores guardadas en este dispositivo */}
-      <h3>Mis labores</h3>
-      {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
-      <ul>
-        {labores.map((l) => (
-          <li key={l.id}>
-            <button onClick={() => abrir(l.oxs)}>{l.titulo}</button>{' '}
-            {l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas
-          </li>
-        ))}
-      </ul>
-      <p>
-        Importar patrón: <input type="file" accept=".oxs" onChange={alElegirArchivo} />
-      </p>
-      {error && <p style={{ color: 'red' }}>{error}</p>}
-      {patron && (
-        <>
+    <main className="labor">
+      <aside className="lateral">
+        <div>
+          <button onClick={volver}>← Mis labores</button>
+        </div>
+
+        {/* Nombre del patrón */}
+        <div>
           <h2>{patron.titulo}</h2>
-          <p>
-            {patron.ancho} × {patron.alto} · {patron.telaCt}ct · {hechasTotal} de {total} puntadas (
-            {((100 * hechasTotal) / total).toFixed(1)} %)
-          </p>
-          {/* NUEVO */}
-          <p>
-            <button onClick={borrarTodo}>Borrar todo lo marcado</button>
-          </p>
-                    <VistaPatron
-            patron={patron}
-            hechas={hechas}
-            alPintar={pintar}
-            alRestaurar={setHechas}
-            hiloActivo={hiloActivo}
-          />
-          {/* la leyenda sustituye a la lista sencilla de hilos */}
-          <Leyenda patron={patron} hechas={hechas} hiloActivo={hiloActivo} alElegir={setHiloActivo} />
-        </>
-      )}
+          <span className="dato">
+            {patron.ancho} × {patron.alto} · {patron.telaCt}ct · {patron.hilos.length} hilos
+          </span>
+        </div>
+
+        {/* Hilos */}
+        <Leyenda patron={patron} hechas={hechas} hiloActivo={hiloActivo} alElegir={setHiloActivo} />
+
+        {/* Progreso */}
+        <div>
+          <div>
+            {hechasTotal} de {total} puntadas · <strong>{porcentaje.toFixed(1)} %</strong>
+          </div>
+          <div className="barra-progreso">
+            <div style={{ width: `${porcentaje}%` }} />
+          </div>
+        </div>
+
+        {/* Accesos rápidos */}
+        <div className="botones">
+          <button onClick={deshacer} disabled={historial.length === 0}>
+            ↶ Deshacer
+          </button>
+          <button onClick={borrarTodo} style={{ gridColumn: 'span 2' }}>
+            Borrar todo
+          </button>
+          <button onClick={() => control.current?.alejar()}>−</button>
+          <button onClick={() => control.current?.acercar()}>+</button>
+          <button onClick={() => control.current?.encajar()}>Encajar</button>
+        </div>
+      </aside>
+
+      <section className="patron">
+        <VistaPatron
+          patron={patron}
+          hechas={hechas}
+          alPintar={pintar}
+          alRestaurar={setHechas}
+          hiloActivo={hiloActivo}
+          alTerminarTrazo={anotarEnHistorial}
+          control={control}
+        />
+      </section>
     </main>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type Ref } from 'react'
 import type { Patron } from '../oxs/tipos'
 import { colorTexto } from '../oxs/simbolos'
 
@@ -37,22 +37,39 @@ function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
   return { lado, x: (v.x + px) * f - px, y: (v.y + py) * f - py }
 }
 
+// NUEVO: el "mando a distancia" de la vista: funciones que App puede llamar desde sus botones
+export interface ControlVista {
+  acercar: () => void
+  alejar: () => void
+  encajar: () => void
+}
+
 interface Props {
   patron: Patron
   hechas: Uint8Array // 1 = hecha, 0 = pendiente; mismo orden que patron.celdas
-  alPintar: (indices: number[], valor: number) => void // NUEVO: marca (1) o desmarca (0) varias celdas
-  alRestaurar: (copia: Uint8Array) => void // NUEVO: deshace un trazo empezado por error
+  alPintar: (indices: number[], valor: number) => void // marca (1) o desmarca (0) varias celdas
+  alRestaurar: (copia: Uint8Array) => void // deshace un trazo empezado por error
   hiloActivo: number | null // hilo resaltado (los demás se atenúan)
+  alTerminarTrazo: (copiaAntes: Uint8Array) => void // NUEVO: para poder deshacer el trazo
+  control?: Ref<ControlVista> // NUEVO: aquí dejamos el mando a distancia
 }
 
-export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo }: Props) {
+export function VistaPatron({
+  patron,
+  hechas,
+  alPintar,
+  alRestaurar,
+  hiloActivo,
+  alTerminarTrazo,
+  control,
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [tamano, setTamano] = useState({ ancho: 0, alto: 0 }) // tamaño del canvas en pantalla
   const [vista, setVista] = useState<Vista>({ lado: 12, x: 0, y: 0 })
   // useRef guarda datos que NO necesitan redibujar la pantalla al cambiar
   const punteros = useRef(new Map<number, Punto>()) // dedos (o ratón) apoyados ahora mismo
-  const moviendo = useRef(false) // NUEVO: true = el gesto actual desplaza el patrón en vez de marcar
-  // NUEVO: el trazo que se está pintando: si marca o desmarca, última celda pintada y
+  const moviendo = useRef(false) // true = el gesto actual desplaza el patrón en vez de marcar
+  // el trazo que se está pintando: si marca o desmarca, última celda pintada y
   // copia del progreso de antes de empezar (por si hay que deshacerlo)
   const trazo = useRef<{ valor: number | null; ultima: Punto | null; copia: Uint8Array } | null>(null)
   const encuadrado = useRef<Patron | null>(null)
@@ -202,7 +219,7 @@ export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo 
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
-  // NUEVO: pinta todas las celdas entre la última celda del trazo y el punto p de la pantalla.
+  // pinta todas las celdas entre la última celda del trazo y el punto p de la pantalla.
   // Si el dedo va rápido, entre dos eventos puede saltarse celdas; por eso recorremos la recta
   // que las une (algoritmo de Bresenham, el mismo que usaremos para la herramienta "línea")
   function pintarHasta(p: Punto) {
@@ -250,13 +267,13 @@ export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo 
     const p = posicion(e)
     punteros.current.set(e.pointerId, p)
     if (punteros.current.size === 1) {
-      // NUEVO: con el ratón, Ctrl + arrastrar (o el botón derecho o central) desplaza; si no, se pinta
+      // con el ratón, Ctrl + arrastrar (o el botón derecho o central) desplaza; si no, se pinta
       const desplazarConRaton = e.pointerType === 'mouse' && (e.ctrlKey || e.button !== 0)
       moviendo.current = desplazarConRaton
       trazo.current = desplazarConRaton ? null : { valor: null, ultima: null, copia: hechas.slice() }
       pintarHasta(p)
     } else {
-      // NUEVO: ha llegado el segundo dedo: era un gesto de desplazar o hacer zoom, no de pintar.
+      // ha llegado el segundo dedo: era un gesto de desplazar o hacer zoom, no de pintar.
       // Deshacemos lo que el primer dedo haya podido marcar en ese instante.
       if (trazo.current) alRestaurar(trazo.current.copia)
       trazo.current = null
@@ -274,7 +291,7 @@ export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo 
         // Ctrl + ratón, o el dedo que queda tras levantar uno de los dos: desplazar
         setVista((v) => ({ ...v, x: v.x - (actual.x - anterior.x), y: v.y - (actual.y - anterior.y) }))
       } else {
-        pintarHasta(actual) // NUEVO: un dedo o el ratón sin Ctrl: pintar
+        pintarHasta(actual) // un dedo o el ratón sin Ctrl: pintar
       }
     } else if (punteros.current.size === 2) {
       // Dos dedos: zoom según cómo cambia la distancia entre ellos,
@@ -296,39 +313,46 @@ export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo 
     punteros.current.set(e.pointerId, actual)
   }
 
-  // NUEVO: al levantar el último dedo termina el gesto
+  // al levantar el último dedo termina el gesto
   function alLevantar(e: PointerEvent<HTMLCanvasElement>) {
     punteros.current.delete(e.pointerId)
     if (punteros.current.size === 0) {
+      // NUEVO: si el trazo ha marcado o desmarcado algo, se avisa para guardarlo en el historial
+      if (trazo.current && trazo.current.valor !== null) alTerminarTrazo(trazo.current.copia)
       trazo.current = null
       moviendo.current = false
     }
   }
 
-  // Botones de zoom: amplían o reducen respecto al centro
+  // Zoom respecto al centro
   function zoomBoton(factor: number) {
     setVista((v) => zoomEn(v, v.lado * factor, tamano.ancho / 2, tamano.alto / 2))
   }
 
-  const estiloBoton = { width: 44, height: 44, fontSize: 22, marginLeft: 6 }
+  // NUEVO: entregamos a App las funciones de los botones (que ahora están en la barra lateral)
+  useImperativeHandle(control, () => ({
+    acercar: () => zoomBoton(1.25),
+    alejar: () => zoomBoton(1 / 1.25),
+    encajar,
+  }))
 
   return (
-    <div style={{ position: 'relative' }}>
-      <canvas
-        ref={canvasRef}
-        onPointerDown={alApoyar}
-        onPointerMove={alMover}
-        onPointerUp={alLevantar}
-        onPointerCancel={alLevantar}
-        onContextMenu={(e) => e.preventDefault()} // NUEVO: que el botón derecho no abra el menú
-        // touchAction none: el navegador no hace su propio zoom ni desplazamiento sobre el canvas
-        style={{ display: 'block', width: '100%', height: '70vh', touchAction: 'none', border: '1px solid #ccc' }}
-      />
-      <div style={{ position: 'absolute', top: 8, right: 8 }}>
-        <button style={estiloBoton} onClick={() => zoomBoton(1 / 1.25)}>−</button>
-        <button style={estiloBoton} onClick={() => zoomBoton(1.25)}>+</button>
-        <button style={{ ...estiloBoton, width: 'auto', fontSize: 16 }} onClick={encajar}>Encajar</button>
-      </div>
-    </div>
+    <canvas
+      ref={canvasRef}
+      onPointerDown={alApoyar}
+      onPointerMove={alMover}
+      onPointerUp={alLevantar}
+      onPointerCancel={alLevantar}
+      onContextMenu={(e) => e.preventDefault()} // que el botón derecho no abra el menú
+      // NUEVO: ocupa todo el hueco del patrón. touchAction none: sin zoom ni scroll del navegador
+      style={{
+        display: 'block',
+        width: '100%',
+        height: '100%',
+        touchAction: 'none',
+        border: '1px solid #c9bfae',
+        borderRadius: 8,
+      }}
+    />
   )
 }
