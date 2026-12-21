@@ -1,4 +1,5 @@
 import type {Hilo, Patron} from './tipos'
+import { simboloDe } from './simbolos'
 
 // Lee un atributo numérico. Si falta o no es válido, devuelve el valor por defecto
 function num(el: Element, nombre: string, pordefecto: number): number {
@@ -46,6 +47,7 @@ export function leerOxs(texto: string): Patron {
       nombre: it.getAttribute('name') ?? '',
       color: '#' + (it.getAttribute('color') ?? 'FF00FF'),
       hebras: num(it, 'strands', 2),
+      simbolo: simboloDe(hilos.length + 1),
       caracter: it.getAttribute('fontcharacter'),
     }
     hilos.push(hilo)

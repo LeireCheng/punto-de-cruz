@@ -6,6 +6,7 @@ export interface Hilo {
   nombre: string // nombre del hilo (ej. Black, Red, etc.) texto
   color: string // color del hilo en formato hexadecimal (ej. #000000, #FF0000, etc.) texto
   hebras: number // número de hebras que se deben usar para coser (1..N) entero
+  simbolo: string // símbolo que muestra la app para este hilo (ej. "●", "■", "▲", etc.) texto
   caracter: string | null // símbolo de Winstitch (frontcharacter), o null si no tiene símbolo. texto
 }
 

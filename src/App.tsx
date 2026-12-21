@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { leerOxs } from './oxs/leerOxs'
 import type { Patron } from './oxs/tipos'
 import { VistaPatron } from './componentes/VistaPatron'
-import { db, huella, type Labor } from './datos/db' // NUEVO
+import { db, huella, type Labor } from './datos/db'
+import { Leyenda } from './componentes/Leyenda' // NUEVO
 
 const LADO_MIN = 4 // zoom mínimo: celdas de 4 px
 const LADO_MAX = 40 // zoom máximo: celdas de 40 px
@@ -14,22 +15,23 @@ function App() {
   const [error, setError] = useState('')
   const [lado, setLado] = useState(12) // tamaño de celda = nivel de zoom
   const cajaRef = useRef<HTMLDivElement>(null) // la caja con barras de desplazamiento
-  const [laborId, setLaborId] = useState<string | null>(null) // NUEVO: labor abierta
-  const [labores, setLabores] = useState<Labor[]>([]) // NUEVO: labores guardadas
+  const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
+  const [labores, setLabores] = useState<Labor[]>([]) // labores guardadas
+  const [hiloActivo, setHiloActivo] = useState<number | null>(null) // NUEVO: hilo resaltado
 
-  // NUEVO: lee de la base de datos la lista de labores, la más reciente primero
+  // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
     setLabores(await db.labores.orderBy('actualizado').reverse().toArray())
   }
 
-  // NUEVO: al arrancar la app (una sola vez, por eso la lista [] vacía al final)
+  // al arrancar la app (una sola vez, por eso la lista [] vacía al final)
   useEffect(() => {
     recargarLista()
     // Pide al navegador que no borre nuestros datos aunque falte espacio
     navigator.storage?.persist?.()
   }, [])
 
-  // NUEVO: abre un patrón. Si ya estaba guardado, recupera su progreso.
+  // abre un patrón. Si ya estaba guardado, recupera su progreso.
   async function abrir(texto: string) {
     try {
       const nuevo = leerOxs(texto)
@@ -47,6 +49,7 @@ function App() {
       setPatron(nuevo)
       setHechas(guardada ? guardada.hechas : new Uint8Array(nuevo.ancho * nuevo.alto))
       setLaborId(id)
+      setHiloActivo(null) // NUEVO: al abrir otro patrón no hay hilo resaltado
       setError('')
       await recargarLista()
     } catch (err) {
@@ -59,7 +62,7 @@ function App() {
     if (archivo) await abrir(await archivo.text())
   }
 
-  // NUEVO: cada vez que cambian las celdas hechas, se guardan
+  // cada vez que cambian las celdas hechas, se guardan
   useEffect(() => {
     if (!laborId) return
     db.labores.update(laborId, { hechas, actualizado: Date.now() })
@@ -96,7 +99,7 @@ function App() {
 
   return (
     <main>
-      {/* NUEVO: lista de labores guardadas en este dispositivo */}
+      {/* lista de labores guardadas en este dispositivo */}
       <h3>Mis labores</h3>
       {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
       <ul>
@@ -130,16 +133,10 @@ function App() {
             <button onClick={() => cambiarZoom(lado + 2)}>+</button> Zoom: {lado} px por puntada
           </p>
           <div ref={cajaRef} style={{ overflow: 'auto', maxHeight: '70vh', border: '1px solid #ccc' }}>
-            <VistaPatron patron={patron} hechas={hechas} alTocar={alternarCelda} lado={lado} />
+            <VistaPatron patron={patron} hechas={hechas} alTocar={alternarCelda} lado={lado} hiloActivo={hiloActivo} />
           </div>
-          <ol>
-            {patron.hilos.map((h) => (
-              <li key={h.numero}>
-                <span style={{ display: 'inline-block', width: 16, height: 16, background: h.color }} />{' '}
-                {h.marca} {h.codigo} · {h.nombre} · {h.hebras} hebras
-              </li>
-            ))}
-          </ol>
+          {/* NUEVO: la leyenda sustituye a la lista sencilla de hilos */}
+          <Leyenda patron={patron} hechas={hechas} hiloActivo={hiloActivo} alElegir={setHiloActivo} />
         </>
       )}
     </main>
