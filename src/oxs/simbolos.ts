@@ -1,6 +1,6 @@
 // Símbolos que asigna la app a cada hilo, en orden: el hilo 1 lleva el primero, etc.
 // Son caracteres que el iPad y Android muestran como texto, no como emoji de colores.
-const FORMAS = '●■▲◆▼★✚✕○□△◇▽☆◐◑⬟⬢✦⊕⊗⊞≡Δ'
+const FORMAS = '●■▲◆▼★✚✕⊕⊗⊞≡◐◑⬟⬢✦Δ○□△◇▽☆'
 const LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 const SIMBOLOS = Array.from(FORMAS + LETRAS) // Array.from separa bien cada carácter
 
