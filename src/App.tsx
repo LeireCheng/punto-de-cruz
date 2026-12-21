@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { leerOxs } from './oxs/leerOxs'
 import type { Patron } from './oxs/tipos'
-import { VistaPatron, type ControlVista } from './componentes/VistaPatron'
+import { VistaPatron, type ControlVista, type Herramienta } from './componentes/VistaPatron'
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
+
+// NUEVO: las herramientas y el texto de su botón
+const HERRAMIENTAS: [Herramienta, string][] = [
+  ['puntada', '✕ Puntada'],
+  ['zona', '▦ Zona'],
+  ['linea', '╱ Línea'],
+  ['pincel2', '2×2'],
+  ['pincel3', '3×3'],
+  ['pincel4', '4×4'],
+]
 
 const MAX_HISTORIAL = 50 // cuántos pasos se pueden deshacer
 
@@ -19,7 +29,8 @@ function App() {
   const [historial, setHistorial] = useState<Uint8Array[]>([])
   // el "mando a distancia" de la vista del patrón (zoom y encajar)
   const control = useRef<ControlVista>(null)
-  const [mostrarPespunte, setMostrarPespunte] = useState(true) // NUEVO
+  const [mostrarPespunte, setMostrarPespunte] = useState(true)
+  const [herramienta, setHerramienta] = useState<Herramienta>('puntada') // NUEVO
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -146,7 +157,7 @@ function App() {
   }
 
   // ---------- pantalla de la labor: barra lateral + patrón ----------
-  // NUEVO: cuentan las celdas con puntada completa o parcial
+  // cuentan las celdas con puntada completa o parcial
   const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
@@ -181,6 +192,19 @@ function App() {
           </div>
         </div>
 
+        {/* NUEVO: selector de herramienta */}
+        <div className="herramientas">
+          {HERRAMIENTAS.map(([valor, texto]) => (
+            <button
+              key={valor}
+              className={herramienta === valor ? 'activa' : ''}
+              onClick={() => setHerramienta(valor)}
+            >
+              {texto}
+            </button>
+          ))}
+        </div>
+
         {/* Accesos rápidos */}
         <div className="botones">
           <button onClick={deshacer} disabled={historial.length === 0}>
@@ -192,8 +216,7 @@ function App() {
           <button onClick={() => control.current?.alejar()}>−</button>
           <button onClick={() => control.current?.acercar()}>+</button>
           <button onClick={() => control.current?.encajar()}>Encajar</button>
-          {/* NUEVO */}
-          <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
+                    <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
             {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
           </button>
         </div>
@@ -209,6 +232,7 @@ function App() {
           alTerminarTrazo={anotarEnHistorial}
           control={control}
           mostrarPespunte={mostrarPespunte}
+          herramienta={herramienta}
         />
       </section>
     </main>
