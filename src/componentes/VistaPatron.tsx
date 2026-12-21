@@ -6,6 +6,7 @@ import { colorTexto } from '../oxs/simbolos'
 const LADO_MIN = 1 // zoom mínimo: 1 px por puntada (para ver patrones enormes enteros)
 const LADO_MAX = 60 // zoom máximo
 const LADO_SIMBOLOS = 14 // a partir de este zoom se dibujan los símbolos
+const REGLA = 26 // grosor en píxeles de las reglas con la numeración
 const LADO_REJILLA_FINA = 6 // por debajo, las líneas finas solo estorban
 
 // qué parte del patrón se ve. x, y = posición (en píxeles del patrón ampliado)
@@ -29,7 +30,7 @@ function linea(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number
   ctx.stroke()
 }
 
-// NUEVO: vértices (en fracciones de celda) del triángulo de cada tres cuartos
+// vértices (en fracciones de celda) del triángulo de cada tres cuartos
 const TRIANGULOS: Partial<Record<FormaParcial, [number, number][]>> = {
   si: [[0, 0], [1, 0], [0, 1]],
   sd: [[0, 0], [1, 0], [1, 1]],
@@ -99,11 +100,14 @@ export function VistaPatron({
   // muestra el patrón entero y centrado
   function encajar() {
     if (tamano.ancho === 0) return
-    const lado = Math.min(LADO_MAX, Math.max(LADO_MIN, Math.min(tamano.ancho / patron.ancho, tamano.alto / patron.alto)))
+    // el hueco útil es el canvas menos las reglas
+    const anchoUtil = tamano.ancho - 2 * REGLA // NUEVO: reglas a los dos lados
+    const altoUtil = tamano.alto - 2 * REGLA
+    const lado = Math.min(LADO_MAX, Math.max(LADO_MIN, Math.min(anchoUtil / patron.ancho, altoUtil / patron.alto)))
     setVista({
       lado,
-      x: (patron.ancho * lado - tamano.ancho) / 2,
-      y: (patron.alto * lado - tamano.alto) / 2,
+      x: (patron.ancho * lado - anchoUtil) / 2 - REGLA,
+      y: (patron.alto * lado - altoUtil) / 2 - REGLA,
     })
   }
 
@@ -180,7 +184,7 @@ export function VistaPatron({
       }
     }
 
-    // 2b. NUEVO: medios puntos y tres cuartos (solo los visibles)
+    // 2b. medios puntos y tres cuartos (solo los visibles)
     for (const p of patron.parciales) {
       if (p.x < x0 || p.x >= x1 || p.y < y0 || p.y >= y1) continue
       const color = hilos[p.hilo - 1].color
@@ -246,7 +250,7 @@ export function VistaPatron({
       }
     }
 
-    // 6. NUEVO: pespunte, por encima de todo
+    // 6. pespunte, por encima de todo
     if (mostrarPespunte) {
       ctx.lineCap = 'round'
       ctx.lineWidth = Math.max(1.5, lado * 0.18)
@@ -259,6 +263,50 @@ export function VistaPatron({
       ctx.globalAlpha = 1
       ctx.lineCap = 'butt'
     }
+
+    // 7. Reglas con la numeración de las puntadas en los cuatro lados (NUEVO: también abajo y
+    // a la derecha). Se dibujan en coordenadas de pantalla para que se queden fijas en el borde.
+    ctx.setTransform(densidad, 0, 0, densidad, 0, 0)
+    const W = tamano.ancho
+    const H = tamano.alto
+    // Cada cuántas puntadas se numera: cada 10 (las líneas gruesas) si hay sitio para el número;
+    // con poco zoom, cada 20, 50, 100... para que los números no se monten
+    const paso = [10, 20, 50, 100, 200].find((p) => p * lado >= 28) ?? 500
+    ctx.fillStyle = 'rgba(246, 239, 227, 0.92)' // fondo lino casi opaco
+    ctx.fillRect(0, 0, W, REGLA) // arriba
+    ctx.fillRect(0, H - REGLA, W, REGLA) // abajo
+    ctx.fillRect(0, 0, REGLA, H) // izquierda
+    ctx.fillRect(W - REGLA, 0, REGLA, H) // derecha
+    ctx.fillStyle = '#333'
+    ctx.strokeStyle = '#333'
+    ctx.lineWidth = 1
+    ctx.font = '11px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    // Columnas: número arriba y abajo
+    for (let i = Math.max(paso, Math.ceil(x0 / paso) * paso); i <= x1; i += paso) {
+      const px = i * lado - vista.x // posición en pantalla de la línea gruesa número i
+      if (px < REGLA || px > W - REGLA) continue // no pisar las esquinas
+      ctx.fillText(String(i), px, REGLA / 2 - 2)
+      linea(ctx, px, REGLA - 6, px, REGLA) // marquita que apunta a la línea
+      ctx.fillText(String(i), px, H - REGLA / 2 + 2)
+      linea(ctx, px, H - REGLA, px, H - REGLA + 6)
+    }
+    // Filas: número a la izquierda y a la derecha
+    for (let j = Math.max(paso, Math.ceil(y0 / paso) * paso); j <= y1; j += paso) {
+      const py = j * lado - vista.y
+      if (py < REGLA || py > H - REGLA) continue
+      ctx.fillText(String(j), REGLA / 2 - 2, py)
+      linea(ctx, REGLA - 6, py, REGLA, py)
+      ctx.fillText(String(j), W - REGLA / 2 + 2, py)
+      linea(ctx, W - REGLA, py, W - REGLA + 6, py)
+    }
+    // Bordes de las reglas
+    ctx.strokeStyle = '#c9bfae'
+    linea(ctx, 0, REGLA, W, REGLA)
+    linea(ctx, 0, H - REGLA, W, H - REGLA)
+    linea(ctx, REGLA, 0, REGLA, H)
+    linea(ctx, W - REGLA, 0, W - REGLA, H)
   }, [patron, hechas, hiloActivo, vista, tamano, mostrarPespunte])
 
   // ---------- Gestos con el dedo, el lápiz o el ratón ----------
@@ -291,7 +339,7 @@ export function VistaPatron({
     while (true) {
       if (x >= 0 && y >= 0 && x < patron.ancho && y < patron.alto) {
         const i = y * patron.ancho + x
-        if (patron.celdas[i] !== 0 || patron.parcialEn[i] !== 0) { // NUEVO: también las parciales
+        if (patron.celdas[i] !== 0 || patron.parcialEn[i] !== 0) { // también las parciales
           // La primera celda con puntada decide: si estaba sin hacer, el trazo marca; si no, desmarca
           if (t.valor === null) t.valor = t.copia[i] ? 0 : 1
           indices.push(i)
