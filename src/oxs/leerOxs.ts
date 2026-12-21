@@ -1,4 +1,4 @@
-import type {Hilo, Patron} from './tipos'
+import type { FormaParcial, Hilo, Patron, Pespunte, PuntoParcial } from './tipos'
 import { simboloDe } from './simbolos'
 
 // Lee un atributo numérico. Si falta o no es válido, devuelve el valor por defecto
@@ -63,5 +63,48 @@ export function leerOxs(texto: string): Patron {
     if (n === undefined || x < 0 || x >= ancho || y < 0 || y >= alto) continue
     celdas[y * ancho + x] = n
   }
-  return { ancho, alto, titulo, telaCt, colorTela, hilos, celdas }
+  // 4. NUEVO: medios puntos y tres cuartos (partstitch).
+  // direction 1 y 2 = tres cuartos: palindex1 es el color de la izquierda y palindex2 el de la
+  // derecha. direction 3 y 4 = medio punto, con el color en palindex1.
+  const parciales: PuntoParcial[] = []
+  const parcialEn = new Uint8Array(ancho * alto)
+  for (const s of chart.querySelectorAll('partstitches > partstitch')) {
+    const x = num(s, 'x', -1)
+    const y = num(s, 'y', -1)
+    if (x < 0 || x >= ancho || y < 0 || y >= alto) continue
+    const direccion = num(s, 'direction', 0)
+    const h1 = numeroDe.get(num(s, 'palindex1', 0))
+    const h2 = numeroDe.get(num(s, 'palindex2', 0))
+    // Qué forma toma cada uno de los dos colores según la dirección
+    const formas: Record<number, [FormaParcial, FormaParcial]> = {
+      1: ['ii', 'sd'],
+      2: ['si', 'id'],
+      3: ['/', '/'],
+      4: ['\\', '\\'],
+    }
+    const forma = formas[direccion]
+    if (!forma) continue
+    if (h1 !== undefined) parciales.push({ x, y, hilo: h1, forma: forma[0] })
+    if (h2 !== undefined && direccion <= 2) parciales.push({ x, y, hilo: h2, forma: forma[1] })
+    const i = y * ancho + x
+    parcialEn[i] = h1 ?? h2 ?? 0
+    // WinStitch a veces deja también una puntada completa en la misma celda; la parcial manda
+    if (parcialEn[i] !== 0) celdas[i] = 0
+  }
+
+  // 5. NUEVO: pespunte (backstitch)
+  const pespuntes: Pespunte[] = []
+  for (const s of chart.querySelectorAll('backstitches > backstitch')) {
+    const hilo = numeroDe.get(num(s, 'palindex', 0))
+    if (hilo === undefined) continue
+    pespuntes.push({
+      x1: num(s, 'x1', 0),
+      y1: num(s, 'y1', 0),
+      x2: num(s, 'x2', 0),
+      y2: num(s, 'y2', 0),
+      hilo,
+    })
+  }
+
+  return { ancho, alto, titulo, telaCt, colorTela, hilos, celdas, parciales, parcialEn, pespuntes }
 }

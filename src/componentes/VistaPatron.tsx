@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type Ref } from 'react'
-import type { Patron } from '../oxs/tipos'
+import type { FormaParcial, Patron } from '../oxs/tipos'
 import { colorTexto } from '../oxs/simbolos'
 
 // el zoom y el desplazamiento los gestiona ahora este componente
@@ -29,7 +29,15 @@ function linea(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number
   ctx.stroke()
 }
 
-// amplía o reduce manteniendo quieto el punto (px, py) de la pantalla,
+// NUEVO: vértices (en fracciones de celda) del triángulo de cada tres cuartos
+const TRIANGULOS: Partial<Record<FormaParcial, [number, number][]>> = {
+  si: [[0, 0], [1, 0], [0, 1]],
+  sd: [[0, 0], [1, 0], [1, 1]],
+  ii: [[0, 0], [0, 1], [1, 1]],
+  id: [[1, 0], [1, 1], [0, 1]],
+}
+
+// Amplía o reduce manteniendo quieto el punto (px, py) de la pantalla,
 // que es el que está bajo los dedos o el ratón
 function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
   const lado = Math.min(LADO_MAX, Math.max(LADO_MIN, ladoDeseado))
@@ -37,7 +45,7 @@ function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
   return { lado, x: (v.x + px) * f - px, y: (v.y + py) * f - py }
 }
 
-// NUEVO: el "mando a distancia" de la vista: funciones que App puede llamar desde sus botones
+// el "mando a distancia" de la vista: funciones que App puede llamar desde sus botones
 export interface ControlVista {
   acercar: () => void
   alejar: () => void
@@ -50,8 +58,9 @@ interface Props {
   alPintar: (indices: number[], valor: number) => void // marca (1) o desmarca (0) varias celdas
   alRestaurar: (copia: Uint8Array) => void // deshace un trazo empezado por error
   hiloActivo: number | null // hilo resaltado (los demás se atenúan)
-  alTerminarTrazo: (copiaAntes: Uint8Array) => void // NUEVO: para poder deshacer el trazo
-  control?: Ref<ControlVista> // NUEVO: aquí dejamos el mando a distancia
+  alTerminarTrazo: (copiaAntes: Uint8Array) => void // para poder deshacer el trazo
+  mostrarPespunte: boolean // NUEVO
+  control?: Ref<ControlVista> // aquí dejamos el mando a distancia
 }
 
 export function VistaPatron({
@@ -62,6 +71,7 @@ export function VistaPatron({
   hiloActivo,
   alTerminarTrazo,
   control,
+  mostrarPespunte,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [tamano, setTamano] = useState({ ancho: 0, alto: 0 }) // tamaño del canvas en pantalla
@@ -170,6 +180,32 @@ export function VistaPatron({
       }
     }
 
+    // 2b. NUEVO: medios puntos y tres cuartos (solo los visibles)
+    for (const p of patron.parciales) {
+      if (p.x < x0 || p.x >= x1 || p.y < y0 || p.y >= y1) continue
+      const color = hilos[p.hilo - 1].color
+      const px = p.x * lado
+      const py = p.y * lado
+      const triangulo = TRIANGULOS[p.forma]
+      if (triangulo) {
+        // Tres cuartos: un triángulo que ocupa media celda en su esquina
+        ctx.fillStyle = color
+        ctx.beginPath()
+        triangulo.forEach(([fx, fy], k) => {
+          if (k === 0) ctx.moveTo(px + fx * lado, py + fy * lado)
+          else ctx.lineTo(px + fx * lado, py + fy * lado)
+        })
+        ctx.closePath()
+        ctx.fill()
+      } else {
+        // Medio punto: una diagonal gruesa
+        ctx.strokeStyle = color
+        ctx.lineWidth = Math.max(1, lado * 0.3)
+        if (p.forma === '/') linea(ctx, px, py + lado, px + lado, py)
+        else linea(ctx, px, py, px + lado, py + lado)
+      }
+    }
+
     // 3. Celdas hechas: más claras y con una cruz (la cruz, solo si hay sitio)
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
     ctx.lineWidth = 1
@@ -192,7 +228,7 @@ export function VistaPatron({
       ctx.fillStyle = 'rgba(128, 128, 128, 0.75)'
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
-          if (celdas[y * ancho + x] !== hiloActivo) ctx.fillRect(x * lado, y * lado, lado, lado)
+          if ((celdas[y * ancho + x] || patron.parcialEn[y * ancho + x]) !== hiloActivo) ctx.fillRect(x * lado, y * lado, lado, lado)
         }
       }
     }
@@ -209,7 +245,21 @@ export function VistaPatron({
         if ((j % 10 === 0) === gruesa) linea(ctx, x0 * lado, j * lado, x1 * lado, j * lado)
       }
     }
-  }, [patron, hechas, hiloActivo, vista, tamano])
+
+    // 6. NUEVO: pespunte, por encima de todo
+    if (mostrarPespunte) {
+      ctx.lineCap = 'round'
+      ctx.lineWidth = Math.max(1.5, lado * 0.18)
+      for (const p of patron.pespuntes) {
+        // Si hay un hilo resaltado, el resto del pespunte se ve muy tenue
+        ctx.globalAlpha = hiloActivo === null || hiloActivo === p.hilo ? 1 : 0.2
+        ctx.strokeStyle = hilos[p.hilo - 1].color
+        linea(ctx, p.x1 * lado, p.y1 * lado, p.x2 * lado, p.y2 * lado)
+      }
+      ctx.globalAlpha = 1
+      ctx.lineCap = 'butt'
+    }
+  }, [patron, hechas, hiloActivo, vista, tamano, mostrarPespunte])
 
   // ---------- Gestos con el dedo, el lápiz o el ratón ----------
 
@@ -241,7 +291,7 @@ export function VistaPatron({
     while (true) {
       if (x >= 0 && y >= 0 && x < patron.ancho && y < patron.alto) {
         const i = y * patron.ancho + x
-        if (patron.celdas[i] !== 0) {
+        if (patron.celdas[i] !== 0 || patron.parcialEn[i] !== 0) { // NUEVO: también las parciales
           // La primera celda con puntada decide: si estaba sin hacer, el trazo marca; si no, desmarca
           if (t.valor === null) t.valor = t.copia[i] ? 0 : 1
           indices.push(i)
@@ -317,7 +367,7 @@ export function VistaPatron({
   function alLevantar(e: PointerEvent<HTMLCanvasElement>) {
     punteros.current.delete(e.pointerId)
     if (punteros.current.size === 0) {
-      // NUEVO: si el trazo ha marcado o desmarcado algo, se avisa para guardarlo en el historial
+      // si el trazo ha marcado o desmarcado algo, se avisa para guardarlo en el historial
       if (trazo.current && trazo.current.valor !== null) alTerminarTrazo(trazo.current.copia)
       trazo.current = null
       moviendo.current = false
@@ -329,7 +379,7 @@ export function VistaPatron({
     setVista((v) => zoomEn(v, v.lado * factor, tamano.ancho / 2, tamano.alto / 2))
   }
 
-  // NUEVO: entregamos a App las funciones de los botones (que ahora están en la barra lateral)
+  // entregamos a App las funciones de los botones (que ahora están en la barra lateral)
   useImperativeHandle(control, () => ({
     acercar: () => zoomBoton(1.25),
     alejar: () => zoomBoton(1 / 1.25),
@@ -344,7 +394,7 @@ export function VistaPatron({
       onPointerUp={alLevantar}
       onPointerCancel={alLevantar}
       onContextMenu={(e) => e.preventDefault()} // que el botón derecho no abra el menú
-      // NUEVO: ocupa todo el hueco del patrón. touchAction none: sin zoom ni scroll del navegador
+      // ocupa todo el hueco del patrón. touchAction none: sin zoom ni scroll del navegador
       style={{
         display: 'block',
         width: '100%',

@@ -5,7 +5,7 @@ import { VistaPatron, type ControlVista } from './componentes/VistaPatron'
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
 
-const MAX_HISTORIAL = 50 // NUEVO: cuántos pasos se pueden deshacer
+const MAX_HISTORIAL = 50 // cuántos pasos se pueden deshacer
 
 function App() {
   // useState guarda datos que, al cambiar, vuelven a dibujar la pantalla
@@ -15,10 +15,11 @@ function App() {
   const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
   const [labores, setLabores] = useState<Labor[]>([]) // labores guardadas
   const [hiloActivo, setHiloActivo] = useState<number | null>(null) // hilo resaltado
-  // NUEVO: historial para deshacer: copias del progreso de antes de cada cambio
+  // historial para deshacer: copias del progreso de antes de cada cambio
   const [historial, setHistorial] = useState<Uint8Array[]>([])
-  // NUEVO: el "mando a distancia" de la vista del patrón (zoom y encajar)
+  // el "mando a distancia" de la vista del patrón (zoom y encajar)
   const control = useRef<ControlVista>(null)
+  const [mostrarPespunte, setMostrarPespunte] = useState(true) // NUEVO
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -32,7 +33,7 @@ function App() {
     navigator.storage?.persist?.()
   }, [])
 
-  // NUEVO: guarda ya el progreso de la labor abierta (sin esperar los 300 ms)
+  // guarda ya el progreso de la labor abierta (sin esperar los 300 ms)
   async function guardarAhora() {
     if (laborId) await db.labores.update(laborId, { hechas, actualizado: Date.now() })
   }
@@ -40,7 +41,7 @@ function App() {
   // abre un patrón. Si ya estaba guardado, recupera su progreso.
   async function abrir(texto: string) {
     try {
-      await guardarAhora() // NUEVO: por si veníamos de otra labor
+      await guardarAhora() // por si veníamos de otra labor
       const nuevo = leerOxs(texto)
       const id = await huella(texto)
       const guardada = await db.labores.get(id)
@@ -57,7 +58,7 @@ function App() {
       setHechas(guardada ? guardada.hechas : new Uint8Array(nuevo.ancho * nuevo.alto))
       setLaborId(id)
       setHiloActivo(null) // al abrir otro patrón no hay hilo resaltado
-      setHistorial([]) // NUEVO: el historial es de cada labor
+      setHistorial([]) // el historial es de cada labor
       setError('')
       await recargarLista()
     } catch (err) {
@@ -70,7 +71,7 @@ function App() {
     if (archivo) await abrir(await archivo.text())
   }
 
-  // NUEVO: volver a la lista de labores
+  // volver a la lista de labores
   async function volver() {
     await guardarAhora()
     await recargarLista()
@@ -96,12 +97,12 @@ function App() {
     })
   }
 
-  // NUEVO: apunta en el historial cómo estaba el progreso antes de un cambio
+  // apunta en el historial cómo estaba el progreso antes de un cambio
   function anotarEnHistorial(copiaAntes: Uint8Array) {
     setHistorial((h) => [...h.slice(-(MAX_HISTORIAL - 1)), copiaAntes])
   }
 
-  // NUEVO: vuelve al estado anterior al último cambio
+  // vuelve al estado anterior al último cambio
   function deshacer() {
     const anterior = historial.at(-1)
     if (!anterior) return
@@ -117,11 +118,11 @@ function App() {
         'Podrás recuperarlo con Deshacer mientras no cierres la labor.',
     )
     if (!seguro) return
-    anotarEnHistorial(hechas) // NUEVO: así "borrar todo" también se puede deshacer
+    anotarEnHistorial(hechas) // así "borrar todo" también se puede deshacer
     setHechas(new Uint8Array(patron.ancho * patron.alto))
   }
 
-  // ---------- NUEVO: pantalla de inicio (ninguna labor abierta) ----------
+  // ---------- pantalla de inicio (ninguna labor abierta) ----------
   if (!patron) {
     return (
       <main className="inicio">
@@ -144,8 +145,9 @@ function App() {
     )
   }
 
-  // ---------- NUEVO: pantalla de la labor: barra lateral + patrón ----------
-  const total = patron.celdas.filter((c) => c > 0).length
+  // ---------- pantalla de la labor: barra lateral + patrón ----------
+  // NUEVO: cuentan las celdas con puntada completa o parcial
+  const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
 
@@ -188,6 +190,10 @@ function App() {
           <button onClick={() => control.current?.alejar()}>−</button>
           <button onClick={() => control.current?.acercar()}>+</button>
           <button onClick={() => control.current?.encajar()}>Encajar</button>
+          {/* NUEVO */}
+          <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
+            {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
+          </button>
         </div>
       </aside>
 
@@ -200,6 +206,7 @@ function App() {
           hiloActivo={hiloActivo}
           alTerminarTrazo={anotarEnHistorial}
           control={control}
+          mostrarPespunte={mostrarPespunte}
         />
       </section>
     </main>

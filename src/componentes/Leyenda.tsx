@@ -8,13 +8,14 @@ interface Props {
   alElegir: (numero: number | null) => void
 }
 
-// NUEVO: versión compacta para la barra lateral (una lista en vez de una tabla)
+// versión compacta para la barra lateral (una lista en vez de una tabla)
 export function Leyenda({ patron, hechas, hiloActivo, alElegir }: Props) {
   // Contamos, para cada hilo, cuántas puntadas tiene y cuántas están hechas.
   // Los vectores tienen hueco para el índice 0 (la tela), que no usamos.
   const total = new Array(patron.hilos.length + 1).fill(0)
   const hechasPorHilo = new Array(patron.hilos.length + 1).fill(0)
-  patron.celdas.forEach((n, i) => {
+  patron.celdas.forEach((completa, i) => {
+    const n = completa || patron.parcialEn[i] // NUEVO: cuenta también las parciales
     total[n]++
     hechasPorHilo[n] += hechas[i]
   })
