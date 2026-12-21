@@ -1,9 +1,25 @@
-import { useEffect, useRef, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Patron } from '../oxs/tipos'
-import { colorTexto } from '../oxs/simbolos' // NUEVO
+import { colorTexto } from '../oxs/simbolos'
 
-const MAX_PIXELES = 16_000_000 // límite aproximado de Safari para un canvas
-const LADO_SIMBOLOS = 14 // NUEVO: a partir de este zoom se dibujan los símbolos
+// el zoom y el desplazamiento los gestiona ahora este componente
+const LADO_MIN = 1 // zoom mínimo: 1 px por puntada (para ver patrones enormes enteros)
+const LADO_MAX = 60 // zoom máximo
+const LADO_SIMBOLOS = 14 // a partir de este zoom se dibujan los símbolos
+const LADO_REJILLA_FINA = 6 // por debajo, las líneas finas solo estorban
+
+// qué parte del patrón se ve. x, y = posición (en píxeles del patrón ampliado)
+// que queda en la esquina superior izquierda de la pantalla
+interface Vista {
+  lado: number
+  x: number
+  y: number
+}
+
+interface Punto {
+  x: number
+  y: number
+}
 
 // Dibuja una línea recta
 function linea(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) {
@@ -13,48 +29,120 @@ function linea(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number
   ctx.stroke()
 }
 
+// amplía o reduce manteniendo quieto el punto (px, py) de la pantalla,
+// que es el que está bajo los dedos o el ratón
+function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
+  const lado = Math.min(LADO_MAX, Math.max(LADO_MIN, ladoDeseado))
+  const f = lado / v.lado
+  return { lado, x: (v.x + px) * f - px, y: (v.y + py) * f - py }
+}
+
 interface Props {
   patron: Patron
   hechas: Uint8Array // 1 = hecha, 0 = pendiente; mismo orden que patron.celdas
-  alTocar: (indice: number) => void
-  lado: number // tamaño de cada celda en píxeles (el zoom)
-  hiloActivo: number | null // NUEVO: hilo resaltado (los demás se atenúan)
+  alPintar: (indices: number[], valor: number) => void // NUEVO: marca (1) o desmarca (0) varias celdas
+  alRestaurar: (copia: Uint8Array) => void // NUEVO: deshace un trazo empezado por error
+  hiloActivo: number | null // hilo resaltado (los demás se atenúan)
 }
 
-export function VistaPatron({ patron, hechas, alTocar, lado, hiloActivo }: Props) {
-  // useRef guarda una referencia al canvas real de la página
+export function VistaPatron({ patron, hechas, alPintar, alRestaurar, hiloActivo }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [tamano, setTamano] = useState({ ancho: 0, alto: 0 }) // tamaño del canvas en pantalla
+  const [vista, setVista] = useState<Vista>({ lado: 12, x: 0, y: 0 })
+  // useRef guarda datos que NO necesitan redibujar la pantalla al cambiar
+  const punteros = useRef(new Map<number, Punto>()) // dedos (o ratón) apoyados ahora mismo
+  const moviendo = useRef(false) // NUEVO: true = el gesto actual desplaza el patrón en vez de marcar
+  // NUEVO: el trazo que se está pintando: si marca o desmarca, última celda pintada y
+  // copia del progreso de antes de empezar (por si hay que deshacerlo)
+  const trazo = useRef<{ valor: number | null; ultima: Punto | null; copia: Uint8Array } | null>(null)
+  const encuadrado = useRef<Patron | null>(null)
 
+  // el canvas ocupa el ancho disponible; ResizeObserver nos avisa si cambia
+  // (por ejemplo, al girar el iPad)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const observador = new ResizeObserver(() =>
+      setTamano({ ancho: canvas.clientWidth, alto: canvas.clientHeight }),
+    )
+    observador.observe(canvas)
+    return () => observador.disconnect() // limpieza al quitar el componente
+  }, [])
+
+  // muestra el patrón entero y centrado
+  function encajar() {
+    if (tamano.ancho === 0) return
+    const lado = Math.min(LADO_MAX, Math.max(LADO_MIN, Math.min(tamano.ancho / patron.ancho, tamano.alto / patron.alto)))
+    setVista({
+      lado,
+      x: (patron.ancho * lado - tamano.ancho) / 2,
+      y: (patron.alto * lado - tamano.alto) / 2,
+    })
+  }
+
+  // al abrir un patrón distinto, encajarlo (en cuanto conocemos el tamaño del canvas)
+  useEffect(() => {
+    if (tamano.ancho === 0 || encuadrado.current === patron) return
+    encuadrado.current = patron
+    encajar()
+  })
+
+  // rueda del ratón = zoom (en el PC). Se añade "a mano" para poder usar
+  // preventDefault y que la página no se desplace a la vez
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    function alRodar(e: WheelEvent) {
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
+      setVista((v) => zoomEn(v, v.lado * factor, e.offsetX, e.offsetY))
+    }
+    canvas.addEventListener('wheel', alRodar, { passive: false })
+    return () => canvas.removeEventListener('wheel', alRodar)
+  }, [])
+
+  // Dibujo: ahora solo la parte visible del patrón
   useEffect(() => {
     const canvas = canvasRef.current
     const ctx = canvas?.getContext('2d')
-    if (!canvas || !ctx) return
+    if (!canvas || !ctx || tamano.ancho === 0) return
 
-    const { ancho, alto, celdas, hilos, colorTela } = patron
-    const anchoPx = ancho * lado
-    const altoPx = alto * lado
-
-    // Ojo: con mucho zoom en un patrón grande, este límite hace que se vea algo borroso.
-    // Se arreglará más adelante dibujando solo la parte visible.
-    const densidad = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_PIXELES / (anchoPx * altoPx)))
-    canvas.width = Math.floor(anchoPx * densidad)
-    canvas.height = Math.floor(altoPx * densidad)
-    canvas.style.width = `${anchoPx}px`
-    canvas.style.height = `${altoPx}px`
+    // El canvas tiene siempre el tamaño de la pantalla (ya no el del patrón entero),
+    // así que nunca supera el límite de Safari y se ve nítido con cualquier zoom
+    const densidad = window.devicePixelRatio || 1
+    const anchoReal = Math.floor(tamano.ancho * densidad)
+    const altoReal = Math.floor(tamano.alto * densidad)
+    if (canvas.width !== anchoReal) canvas.width = anchoReal
+    if (canvas.height !== altoReal) canvas.height = altoReal
     ctx.setTransform(densidad, 0, 0, densidad, 0, 0)
 
-    // 1. Fondo con el color de la tela
-    ctx.fillStyle = colorTela
-    ctx.fillRect(0, 0, anchoPx, altoPx)
+    // Fondo fuera del patrón
+    ctx.fillStyle = '#d9d9d9'
+    ctx.fillRect(0, 0, tamano.ancho, tamano.alto)
 
-    // 2. Una casilla por puntada: color y, si hay zoom suficiente, su símbolo (NUEVO)
+    const { ancho, alto, celdas, hilos, colorTela } = patron
+    const { lado } = vista
+    ctx.translate(-vista.x, -vista.y) // a partir de aquí, coordenadas del patrón ampliado
+
+    // Rango de celdas visibles (las demás no se dibujan)
+    const x0 = Math.max(0, Math.floor(vista.x / lado))
+    const y0 = Math.max(0, Math.floor(vista.y / lado))
+    const x1 = Math.min(ancho, Math.ceil((vista.x + tamano.ancho) / lado))
+    const y1 = Math.min(alto, Math.ceil((vista.y + tamano.alto) / lado))
+    if (x0 >= x1 || y0 >= y1) return // el patrón está fuera de la pantalla
+
+    // 1. Tela
+    ctx.fillStyle = colorTela
+    ctx.fillRect(x0 * lado, y0 * lado, (x1 - x0) * lado, (y1 - y0) * lado)
+
+    // 2. Color y símbolo de cada puntada
     ctx.font = `${Math.round(lado * 0.7)}px sans-serif`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    for (let y = 0; y < alto; y++) {
-      for (let x = 0; x < ancho; x++) {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
         const n = celdas[y * ancho + x]
-        if (n === 0) continue // celda vacía: se ve la tela
+        if (n === 0) continue
         const hilo = hilos[n - 1]
         ctx.fillStyle = hilo.color
         ctx.fillRect(x * lado, y * lado, lado, lado)
@@ -65,52 +153,182 @@ export function VistaPatron({ patron, hechas, alTocar, lado, hiloActivo }: Props
       }
     }
 
-    // 3. Las celdas hechas se aclaran y llevan una cruz encima
+    // 3. Celdas hechas: más claras y con una cruz (la cruz, solo si hay sitio)
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
     ctx.lineWidth = 1
-    for (let y = 0; y < alto; y++) {
-      for (let x = 0; x < ancho; x++) {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
         if (hechas[y * ancho + x] === 0) continue
         const px = x * lado
         const py = y * lado
         ctx.fillStyle = 'rgba(255, 255, 255, 0.65)'
         ctx.fillRect(px, py, lado, lado)
-        linea(ctx, px + 2, py + 2, px + lado - 2, py + lado - 2)
-        linea(ctx, px + lado - 2, py + 2, px + 2, py + lado - 2)
+        if (lado >= 6) {
+          linea(ctx, px + 2, py + 2, px + lado - 2, py + lado - 2)
+          linea(ctx, px + lado - 2, py + 2, px + 2, py + lado - 2)
+        }
       }
     }
 
-    // 4. NUEVO: si hay un hilo resaltado, cubrimos con un velo gris todo lo demás
+    // 4. Velo gris sobre todo lo que no es el hilo resaltado
     if (hiloActivo !== null) {
       ctx.fillStyle = 'rgba(128, 128, 128, 0.75)'
-      for (let y = 0; y < alto; y++) {
-        for (let x = 0; x < ancho; x++) {
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
           if (celdas[y * ancho + x] !== hiloActivo) ctx.fillRect(x * lado, y * lado, lado, lado)
         }
       }
     }
 
-    // 5. Cuadrícula: líneas finas en cada celda y gruesas cada 10
+    // 5. Cuadrícula (solo la visible)
     for (const gruesa of [false, true]) {
+      if (!gruesa && lado < LADO_REJILLA_FINA) continue
       ctx.strokeStyle = gruesa ? 'rgba(0, 0, 0, 0.7)' : 'rgba(0, 0, 0, 0.15)'
       ctx.lineWidth = gruesa ? 1.5 : 0.5
-      for (let i = 0; i <= ancho; i++) {
-        if ((i % 10 === 0) === gruesa) linea(ctx, i * lado, 0, i * lado, altoPx)
+      for (let i = x0; i <= x1; i++) {
+        if ((i % 10 === 0) === gruesa) linea(ctx, i * lado, y0 * lado, i * lado, y1 * lado)
       }
-      for (let j = 0; j <= alto; j++) {
-        if ((j % 10 === 0) === gruesa) linea(ctx, 0, j * lado, anchoPx, j * lado)
+      for (let j = y0; j <= y1; j++) {
+        if ((j % 10 === 0) === gruesa) linea(ctx, x0 * lado, j * lado, x1 * lado, j * lado)
       }
     }
-  }, [patron, hechas, lado, hiloActivo]) // NUEVO: hiloActivo
+  }, [patron, hechas, hiloActivo, vista, tamano])
 
-  // Convierte la posición del toque (en píxeles) en la celda tocada
-  function alHacerClic(e: MouseEvent<HTMLCanvasElement>) {
+  // ---------- Gestos con el dedo, el lápiz o el ratón ----------
+
+  // Posición del puntero dentro del canvas
+  function posicion(e: PointerEvent<HTMLCanvasElement>): Punto {
     const rect = e.currentTarget.getBoundingClientRect()
-    const x = Math.floor((e.clientX - rect.left) / lado)
-    const y = Math.floor((e.clientY - rect.top) / lado)
-    if (x < 0 || y < 0 || x >= patron.ancho || y >= patron.alto) return
-    alTocar(y * patron.ancho + x)
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
-  return <canvas ref={canvasRef} onClick={alHacerClic} />
+  // NUEVO: pinta todas las celdas entre la última celda del trazo y el punto p de la pantalla.
+  // Si el dedo va rápido, entre dos eventos puede saltarse celdas; por eso recorremos la recta
+  // que las une (algoritmo de Bresenham, el mismo que usaremos para la herramienta "línea")
+  function pintarHasta(p: Punto) {
+    const t = trazo.current
+    if (!t) return
+    const destino = {
+      x: Math.floor((vista.x + p.x) / vista.lado),
+      y: Math.floor((vista.y + p.y) / vista.lado),
+    }
+    const origen = t.ultima ?? destino
+    const indices: number[] = []
+    let x = origen.x
+    let y = origen.y
+    const dx = Math.abs(destino.x - x)
+    const dy = -Math.abs(destino.y - y)
+    const sx = x < destino.x ? 1 : -1
+    const sy = y < destino.y ? 1 : -1
+    let err = dx + dy
+    while (true) {
+      if (x >= 0 && y >= 0 && x < patron.ancho && y < patron.alto) {
+        const i = y * patron.ancho + x
+        if (patron.celdas[i] !== 0) {
+          // La primera celda con puntada decide: si estaba sin hacer, el trazo marca; si no, desmarca
+          if (t.valor === null) t.valor = t.copia[i] ? 0 : 1
+          indices.push(i)
+        }
+      }
+      if (x === destino.x && y === destino.y) break
+      const e2 = 2 * err
+      if (e2 >= dy) {
+        err += dy
+        x += sx
+      }
+      if (e2 <= dx) {
+        err += dx
+        y += sy
+      }
+    }
+    t.ultima = destino
+    if (t.valor !== null && indices.length > 0) alPintar(indices, t.valor)
+  }
+
+  function alApoyar(e: PointerEvent<HTMLCanvasElement>) {
+    e.currentTarget.setPointerCapture(e.pointerId) // seguir recibiendo el dedo aunque salga del canvas
+    const p = posicion(e)
+    punteros.current.set(e.pointerId, p)
+    if (punteros.current.size === 1) {
+      // NUEVO: con el ratón, Ctrl + arrastrar (o el botón derecho o central) desplaza; si no, se pinta
+      const desplazarConRaton = e.pointerType === 'mouse' && (e.ctrlKey || e.button !== 0)
+      moviendo.current = desplazarConRaton
+      trazo.current = desplazarConRaton ? null : { valor: null, ultima: null, copia: hechas.slice() }
+      pintarHasta(p)
+    } else {
+      // NUEVO: ha llegado el segundo dedo: era un gesto de desplazar o hacer zoom, no de pintar.
+      // Deshacemos lo que el primer dedo haya podido marcar en ese instante.
+      if (trazo.current) alRestaurar(trazo.current.copia)
+      trazo.current = null
+      moviendo.current = true
+    }
+  }
+
+  function alMover(e: PointerEvent<HTMLCanvasElement>) {
+    const anterior = punteros.current.get(e.pointerId)
+    if (!anterior) return // ratón moviéndose sin pulsar
+    const actual = posicion(e)
+
+    if (punteros.current.size === 1) {
+      if (moviendo.current) {
+        // Ctrl + ratón, o el dedo que queda tras levantar uno de los dos: desplazar
+        setVista((v) => ({ ...v, x: v.x - (actual.x - anterior.x), y: v.y - (actual.y - anterior.y) }))
+      } else {
+        pintarHasta(actual) // NUEVO: un dedo o el ratón sin Ctrl: pintar
+      }
+    } else if (punteros.current.size === 2) {
+      // Dos dedos: zoom según cómo cambia la distancia entre ellos,
+      // y desplazamiento según cómo se mueve su punto medio
+      const otro = [...punteros.current.entries()].find(([id]) => id !== e.pointerId)?.[1]
+      if (otro) {
+        const distAntes = Math.hypot(anterior.x - otro.x, anterior.y - otro.y)
+        const distAhora = Math.hypot(actual.x - otro.x, actual.y - otro.y)
+        const medioAntes = { x: (anterior.x + otro.x) / 2, y: (anterior.y + otro.y) / 2 }
+        const medioAhora = { x: (actual.x + otro.x) / 2, y: (actual.y + otro.y) / 2 }
+        if (distAntes > 0) {
+          setVista((v) => {
+            const z = zoomEn(v, (v.lado * distAhora) / distAntes, medioAntes.x, medioAntes.y)
+            return { ...z, x: z.x - (medioAhora.x - medioAntes.x), y: z.y - (medioAhora.y - medioAntes.y) }
+          })
+        }
+      }
+    }
+    punteros.current.set(e.pointerId, actual)
+  }
+
+  // NUEVO: al levantar el último dedo termina el gesto
+  function alLevantar(e: PointerEvent<HTMLCanvasElement>) {
+    punteros.current.delete(e.pointerId)
+    if (punteros.current.size === 0) {
+      trazo.current = null
+      moviendo.current = false
+    }
+  }
+
+  // Botones de zoom: amplían o reducen respecto al centro
+  function zoomBoton(factor: number) {
+    setVista((v) => zoomEn(v, v.lado * factor, tamano.ancho / 2, tamano.alto / 2))
+  }
+
+  const estiloBoton = { width: 44, height: 44, fontSize: 22, marginLeft: 6 }
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <canvas
+        ref={canvasRef}
+        onPointerDown={alApoyar}
+        onPointerMove={alMover}
+        onPointerUp={alLevantar}
+        onPointerCancel={alLevantar}
+        onContextMenu={(e) => e.preventDefault()} // NUEVO: que el botón derecho no abra el menú
+        // touchAction none: el navegador no hace su propio zoom ni desplazamiento sobre el canvas
+        style={{ display: 'block', width: '100%', height: '70vh', touchAction: 'none', border: '1px solid #ccc' }}
+      />
+      <div style={{ position: 'absolute', top: 8, right: 8 }}>
+        <button style={estiloBoton} onClick={() => zoomBoton(1 / 1.25)}>−</button>
+        <button style={estiloBoton} onClick={() => zoomBoton(1.25)}>+</button>
+        <button style={{ ...estiloBoton, width: 'auto', fontSize: 16 }} onClick={encajar}>Encajar</button>
+      </div>
+    </div>
+  )
 }
