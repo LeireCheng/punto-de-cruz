@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { leerOxs } from './oxs/leerOxs'
 import type { Patron } from './oxs/tipos'
 import { VistaPatron } from './componentes/VistaPatron'
+import { db, huella, type Labor } from './datos/db' // NUEVO
 
 const LADO_MIN = 4 // zoom mínimo: celdas de 4 px
 const LADO_MAX = 40 // zoom máximo: celdas de 40 px
@@ -11,21 +12,58 @@ function App() {
   const [patron, setPatron] = useState<Patron | null>(null)
   const [hechas, setHechas] = useState<Uint8Array>(new Uint8Array(0))
   const [error, setError] = useState('')
-  const [lado, setLado] = useState(12) // NUEVO: tamaño de celda = nivel de zoom
-  const cajaRef = useRef<HTMLDivElement>(null) // NUEVO: la caja con barras de desplazamiento
+  const [lado, setLado] = useState(12) // tamaño de celda = nivel de zoom
+  const cajaRef = useRef<HTMLDivElement>(null) // la caja con barras de desplazamiento
+  const [laborId, setLaborId] = useState<string | null>(null) // NUEVO: labor abierta
+  const [labores, setLabores] = useState<Labor[]>([]) // NUEVO: labores guardadas
 
-  async function alElegirArchivo(e: ChangeEvent<HTMLInputElement>) {
-    const archivo = e.target.files?.[0]
-    if (!archivo) return
+  // NUEVO: lee de la base de datos la lista de labores, la más reciente primero
+  async function recargarLista() {
+    setLabores(await db.labores.orderBy('actualizado').reverse().toArray())
+  }
+
+  // NUEVO: al arrancar la app (una sola vez, por eso la lista [] vacía al final)
+  useEffect(() => {
+    recargarLista()
+    // Pide al navegador que no borre nuestros datos aunque falte espacio
+    navigator.storage?.persist?.()
+  }, [])
+
+  // NUEVO: abre un patrón. Si ya estaba guardado, recupera su progreso.
+  async function abrir(texto: string) {
     try {
-      const nuevo = leerOxs(await archivo.text())
+      const nuevo = leerOxs(texto)
+      const id = await huella(texto)
+      const guardada = await db.labores.get(id)
+      if (!guardada) {
+        await db.labores.put({
+          id,
+          titulo: nuevo.titulo,
+          oxs: texto,
+          hechas: new Uint8Array(nuevo.ancho * nuevo.alto),
+          actualizado: Date.now(),
+        })
+      }
       setPatron(nuevo)
-      setHechas(new Uint8Array(nuevo.ancho * nuevo.alto))
+      setHechas(guardada ? guardada.hechas : new Uint8Array(nuevo.ancho * nuevo.alto))
+      setLaborId(id)
       setError('')
+      await recargarLista()
     } catch (err) {
       setError(String(err))
     }
   }
+
+  async function alElegirArchivo(e: ChangeEvent<HTMLInputElement>) {
+    const archivo = e.target.files?.[0]
+    if (archivo) await abrir(await archivo.text())
+  }
+
+  // NUEVO: cada vez que cambian las celdas hechas, se guardan
+  useEffect(() => {
+    if (!laborId) return
+    db.labores.update(laborId, { hechas, actualizado: Date.now() })
+  }, [hechas, laborId])
 
   // Marca o desmarca una celda
   function alternarCelda(indice: number) {
@@ -37,16 +75,14 @@ function App() {
     })
   }
 
-  // NUEVO: cambia el zoom manteniendo en el centro de la caja lo que estabas mirando
+  // Cambia el zoom manteniendo en el centro de la caja lo que estabas mirando
   function cambiarZoom(deseado: number) {
     const nuevoLado = Math.min(LADO_MAX, Math.max(LADO_MIN, deseado))
     const caja = cajaRef.current
     if (caja) {
       const factor = nuevoLado / lado
-      // Punto que está ahora en el centro de la caja, en píxeles del patrón
       const centroX = caja.scrollLeft + caja.clientWidth / 2
       const centroY = caja.scrollTop + caja.clientHeight / 2
-      // Esperamos a que React redibuje el canvas con el nuevo tamaño y recolocamos la vista
       requestAnimationFrame(() => {
         caja.scrollLeft = centroX * factor - caja.clientWidth / 2
         caja.scrollTop = centroY * factor - caja.clientHeight / 2
@@ -60,7 +96,20 @@ function App() {
 
   return (
     <main>
-      <input type="file" accept=".oxs" onChange={alElegirArchivo} />
+      {/* NUEVO: lista de labores guardadas en este dispositivo */}
+      <h3>Mis labores</h3>
+      {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
+      <ul>
+        {labores.map((l) => (
+          <li key={l.id}>
+            <button onClick={() => abrir(l.oxs)}>{l.titulo}</button>{' '}
+            {l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas
+          </li>
+        ))}
+      </ul>
+      <p>
+        Importar patrón: <input type="file" accept=".oxs" onChange={alElegirArchivo} />
+      </p>
       {error && <p style={{ color: 'red' }}>{error}</p>}
       {patron && (
         <>
@@ -69,7 +118,6 @@ function App() {
             {patron.ancho} × {patron.alto} · {patron.telaCt}ct · {hechasTotal} de {total} puntadas (
             {((100 * hechasTotal) / total).toFixed(1)} %)
           </p>
-          {/* NUEVO: controles de zoom */}
           <p>
             <button onClick={() => cambiarZoom(lado - 2)}>−</button>{' '}
             <input
