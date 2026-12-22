@@ -2,6 +2,7 @@
 // Antes eran caracteres de texto (⤢, ▦...) y cada sistema los dibuja con su
 // propia letra: en Android algunos salían diminutos. Un SVG se ve igual en todos.
 const TRAZOS = {
+  mas: 'M12 5v14M5 12h14', // NUEVO
   menu: 'M4 6h16M4 12h16M4 18h16',
   puntada: 'M5 5l14 14M19 5L5 19',
   zona: 'M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16',

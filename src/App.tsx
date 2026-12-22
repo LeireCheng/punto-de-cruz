@@ -8,7 +8,10 @@ import { Sesion } from './componentes/Sesion'
 import { borrarDeNube, mezclar, useSincro } from './datos/useSincro'
 import { auth } from './datos/firebase'
 import { Herramientas } from './componentes/Herramientas'
-import { Icono } from './componentes/Icono' // NUEVO
+import { Icono } from './componentes/Icono'
+import { TarjetaLabor } from './componentes/TarjetaLabor' // NUEVO
+import { MenuLabor } from './componentes/MenuLabor' // NUEVO
+import { contarPuntadas, crearResumen } from './oxs/resumen' // NUEVO
 import { colorTexto } from './oxs/simbolos'
 
 // qué consideramos una pantalla pequeña (la misma condición que en index.css)
@@ -25,6 +28,8 @@ function App() {
   const [error, setError] = useState('')
   const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
   const [labores, setLabores] = useState<Labor[]>([]) // labores guardadas
+  const [laborMenu, setLaborMenu] = useState<Labor | null>(null) // NUEVO: labor con el menú abierto
+  const selector = useRef<HTMLInputElement>(null) // NUEVO: el selector de archivos, que está oculto
   const [hiloActivo, setHiloActivo] = useState<number | null>(null) // hilo resaltado
   // historial para deshacer: copias del progreso de antes de cada cambio
   const [historial, setHistorial] = useState<Uint8Array[]>([])
@@ -51,9 +56,23 @@ function App() {
     setLabores(await db.labores.orderBy('actualizado').reverse().toArray())
   }
 
+  // NUEVO: crea la miniatura de las labores que se importaron antes de que existiera
+  async function completarMiniaturas() {
+    const pendientes = await db.labores.filter((l) => !l.imagen).toArray()
+    for (const l of pendientes) {
+      try {
+        await db.labores.update(l.id, crearResumen(leerOxs(l.oxs)))
+      } catch (err) {
+        setError(String(err))
+      }
+    }
+    if (pendientes.length > 0) await recargarLista()
+  }
+
   // al arrancar la app (una sola vez, por eso la lista [] vacía al final)
   useEffect(() => {
     recargarLista()
+    completarMiniaturas() // NUEVO
     // Pide al navegador que no borre nuestros datos aunque falte espacio
     navigator.storage?.persist?.()
   }, [])
@@ -101,6 +120,7 @@ function App() {
           titulo: nuevo.titulo,
           oxs: texto,
           hechas: new Uint8Array(nuevo.ancho * nuevo.alto),
+          ...crearResumen(nuevo), // NUEVO: añade imagen y total
           actualizado: Date.now(),
         })
       }
@@ -123,6 +143,8 @@ function App() {
       titulo: `${titulo} (copia ${n - 1})`,
       oxs: l.oxs,
       hechas: l.hechas.slice(),
+      imagen: l.imagen, // NUEVO
+      total: l.total, // NUEVO
       actualizado: Date.now(),
     })
     await recargarLista()
@@ -160,7 +182,10 @@ function App() {
 
   async function alElegirArchivo(e: ChangeEvent<HTMLInputElement>) {
     const archivo = e.target.files?.[0]
-    if (archivo) await importar(await archivo.text())
+    if (!archivo) return
+    const texto = await archivo.text()
+    e.target.value = '' // NUEVO: para poder elegir el mismo archivo otra vez
+    await importar(texto)
   }
 
   // volver a la lista de labores
@@ -222,33 +247,44 @@ function App() {
         <h1>Punto de cruz</h1>
         <Sesion />
         <h3>Mis labores</h3>
-        {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
-        <ul className="labores">
+        {/* NUEVO: cuadrícula de miniaturas. La primera casilla es el botón + */}
+        <div className="labores">
+          <button className="tarjeta" title="Añadir patrón" onClick={() => selector.current?.click()}>
+            <span className="marco anadir">
+              <Icono nombre="mas" />
+            </span>
+            Añadir patrón
+          </button>
           {labores.map((l) => (
-            <li key={l.id}>
-              <button className="abrir" onClick={() => abrirLabor(l.id)}>
-                {l.titulo}
-                <br />
-                <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
-              </button>
-             
-              <button onClick={() => renombrarLabor(l)}>Renombrar</button>
-              <button onClick={() => copiarLabor(l)}>Copiar</button>
-              <button onClick={() => borrarLabor(l)}>Borrar</button>
-            </li>
+            <TarjetaLabor
+              key={l.id}
+              labor={l}
+              alAbrir={() => abrirLabor(l.id)}
+              alMantener={() => setLaborMenu(l)}
+            />
           ))}
-        </ul>
-        <p>
-          Importar patrón: <input type="file" accept=".oxs" onChange={alElegirArchivo} />
-        </p>
+        </div>
+        {/* El selector de archivos de siempre, oculto: lo abre el botón + */}
+        <input ref={selector} type="file" accept=".oxs" onChange={alElegirArchivo} hidden />
+        {labores.length > 0 && (
+          <p className="dato">Mantén pulsada una labor (o botón derecho en el PC) para renombrarla, copiarla o borrarla.</p>
+        )}
+        {laborMenu && (
+          <MenuLabor
+            titulo={laborMenu.titulo}
+            alRenombrar={() => renombrarLabor(laborMenu)}
+            alCopiar={() => copiarLabor(laborMenu)}
+            alBorrar={() => borrarLabor(laborMenu)}
+            alCerrar={() => setLaborMenu(null)}
+          />
+        )}
         {error && <p style={{ color: 'red' }}>{error}</p>}
       </main>
     )
   }
 
   // ---------- pantalla de la labor: barra lateral + patrón ----------
-  // cuentan las celdas con puntada completa o parcial
-  const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
+  const total = contarPuntadas(patron) // NUEVO: la misma cuenta que en la pantalla de inicio
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
   // el título guardado, que en las copias lleva "(copia 1)"
@@ -297,7 +333,7 @@ function App() {
           {/* Accesos rápidos */}
           <div className="botones">
             <button onClick={deshacer} disabled={historial.length === 0}>
-              <Icono nombre="deshacer" /> Deshacer {/* NUEVO */}
+              <Icono nombre="deshacer" /> Deshacer
             </button>
             <button onClick={borrarTodo} style={{ gridColumn: 'span 2' }}>
               Borrar todo
@@ -320,14 +356,14 @@ function App() {
         {/* barra compacta; index.css la enseña en pantallas pequeñas o con la columna oculta */}
         <div className="barra">
           <button title="Mostrar la columna" onClick={() => setLateralVisible(true)}>
-            <Icono nombre="menu" /> {/* NUEVO */}
+            <Icono nombre="menu" />
           </button>
           <Herramientas compacta herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} />
           <button title="Deshacer" onClick={deshacer} disabled={historial.length === 0}>
-            <Icono nombre="deshacer" /> {/* NUEVO */}
+            <Icono nombre="deshacer" />
           </button>
           <button title="Encajar" onClick={() => control.current?.encajar()}>
-            <Icono nombre="encajar" /> {/* NUEVO */}
+            <Icono nombre="encajar" />
           </button>
           {/* El hilo seleccionado, para no olvidarlo con la lista oculta. Tocarlo lo suelta */}
           {hiloElegido && (

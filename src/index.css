@@ -25,7 +25,7 @@ button {
   cursor: pointer;
 }
 
-/* NUEVO: iconos SVG. currentColor = el color del texto del botón */
+/* iconos SVG. currentColor = el color del texto del botón */
 .icono {
   width: 20px;
   height: 20px;
@@ -50,27 +50,78 @@ button:disabled {
 
 /* ---------- Pantalla de inicio: Mis labores ---------- */
 .inicio {
-  max-width: 640px;
+  max-width: 960px; /* NUEVO: antes 640px, para que quepan más miniaturas */
   margin: 0 auto;
   padding: 24px;
 }
 
-/* cada labor en una fila: nombre (ancho), Copiar y Borrar */
+/* NUEVO: cuadrícula. Caben tantas columnas de al menos 140 px como permita la pantalla */
 .labores {
-  padding: 0;
-  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
 }
 
-.labores li {
+/* NUEVO: miniatura arriba; nombre y porcentaje debajo */
+.tarjeta {
   display: flex;
-  flex-wrap: wrap; /* en el móvil, los botones pasan debajo del nombre */
-  gap: 8px;
-  margin-bottom: 8px;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  overflow-wrap: anywhere; /* los nombres largos pasan a otra línea */
+  /* Al mantener pulsado, que no se seleccione el texto ni salga el menú del iPad */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
-.labores .abrir {
-  flex: 1 1 260px; /* el nombre ocupa al menos 260 px */
-  text-align: left;
+.marco {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1; /* cuadrado */
+  border-radius: 6px;
+  background: #ece5d8;
+}
+
+.marco img {
+  position: absolute; /* así la imagen se adapta al marco y no lo estira */
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  object-fit: contain; /* el patrón entero, sin deformarlo */
+  pointer-events: none;
+}
+
+.marco.anadir {
+  display: grid;
+  place-items: center;
+  border: 2px dashed #c9bfae;
+  background: none;
+}
+
+.anadir .icono {
+  width: 48px;
+  height: 48px;
+}
+
+/* NUEVO: menú al mantener pulsada una labor */
+.menu {
+  width: min(280px, 90vw);
+  padding: 0; /* así, tocar el <dialog> es siempre tocar fuera del contenido */
+  border: none;
+  border-radius: 12px;
+}
+
+.menu::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.menu > div {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
 }
 
 /* ---------- Pantalla de una labor: barra lateral + patrón ---------- */

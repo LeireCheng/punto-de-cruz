@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
 import type { Patron } from '../oxs/tipos'
+import { pintarPatron } from '../oxs/resumen' // NUEVO
 
 interface Props {
   patron: Patron
@@ -11,12 +12,6 @@ interface Props {
   alIrA: (x: number, y: number) => void // centra la vista grande en esa puntada
 }
 
-// Convierte '#rrggbb' en sus tres componentes [rojo, verde, azul]
-function rgb(color: string): [number, number, number] {
-  const n = parseInt(color.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-
 export function Miniatura({ patron, hechas, zona, tamanoMax, separacion, alIrA }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const { ancho, alto } = patron
@@ -25,22 +20,8 @@ export function Miniatura({ patron, hechas, zona, tamanoMax, separacion, alIrA }
   // Dibuja el patrón a 1 píxel por puntada; el navegador lo estira con CSS.
   // Solo se repite al marcar algo: al desplazarse únicamente se mueve el rectángulo
   useEffect(() => {
-    const ctx = canvasRef.current?.getContext('2d')
-    if (!ctx) return
-    const imagen = ctx.createImageData(ancho, alto)
-    const tela = rgb(patron.colorTela)
-    const colores = patron.hilos.map((h) => rgb(h.color))
-    for (let i = 0; i < ancho * alto; i++) {
-      const hilo = patron.celdas[i] || patron.parcialEn[i]
-      const color = hilo === 0 ? tela : colores[hilo - 1]
-      for (let k = 0; k < 3; k++) {
-        // Lo ya hecho se ve aclarado, igual que en la vista grande
-        imagen.data[4 * i + k] = hechas[i] ? color[k] * 0.35 + 255 * 0.65 : color[k]
-      }
-      imagen.data[4 * i + 3] = 255 // opaco
-    }
-    ctx.putImageData(imagen, 0, 0)
-  }, [patron, hechas, ancho, alto])
+    if (canvasRef.current) pintarPatron(canvasRef.current, patron, hechas) // NUEVO
+  }, [patron, hechas])
 
   // Tocar o arrastrar: llevar la vista grande a ese punto
   function ir(e: PointerEvent<HTMLDivElement>) {
@@ -70,7 +51,7 @@ export function Miniatura({ patron, hechas, zona, tamanoMax, separacion, alIrA }
         if (e.currentTarget.hasPointerCapture(e.pointerId)) ir(e) // solo si está pulsado
       }}
     >
-      <canvas ref={canvasRef} width={ancho} height={alto} />
+      <canvas ref={canvasRef} />
       <div
         className="visible"
         style={{
