@@ -25,6 +25,24 @@ button {
   cursor: pointer;
 }
 
+/* NUEVO: iconos SVG. currentColor = el color del texto del botón */
+.icono {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lateral .icono {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+}
+
 button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -45,13 +63,13 @@ button:disabled {
 
 .labores li {
   display: flex;
-  flex-wrap: wrap; /* NUEVO: en el móvil, los botones pasan debajo del nombre */
+  flex-wrap: wrap; /* en el móvil, los botones pasan debajo del nombre */
   gap: 8px;
   margin-bottom: 8px;
 }
 
 .labores .abrir {
-  flex: 1 1 260px; /* NUEVO: el nombre ocupa al menos 260 px */
+  flex: 1 1 260px; /* el nombre ocupa al menos 260 px */
   text-align: left;
 }
 
@@ -77,10 +95,10 @@ button:disabled {
 
 .lateral h2 {
   margin: 0;
-  font-size: 1.1rem; /* NUEVO: antes 1.25rem */
+  font-size: 1.1rem; /* antes 1.25rem */
 }
 
-/* NUEVO: texto y botones un poco más pequeños, solo en la columna */
+/* texto y botones un poco más pequeños, solo en la columna */
 .lateral {
   font-size: 0.8125rem; /* 13 px */
 }
@@ -187,12 +205,12 @@ button:disabled {
 }
 
 .lienzo {
-  position: relative; /* NUEVO: la miniatura se coloca respecto a este hueco */
+  position: relative; /* la miniatura se coloca respecto a este hueco */
   flex: 1;
   min-height: 0;
 }
 
-/* NUEVO: miniatura en la esquina inferior derecha del patrón */
+/* miniatura en la esquina inferior derecha del patrón */
 .miniatura {
   position: absolute;
   border: 2px solid white;
@@ -209,7 +227,7 @@ button:disabled {
   height: 100%;
 }
 
-/* NUEVO: rectángulo de la zona que se está viendo. La sombra enorme oscurece el resto */
+/* rectángulo de la zona que se está viendo. La sombra enorme oscurece el resto */
 .miniatura .visible {
   position: absolute;
   min-width: 6px;

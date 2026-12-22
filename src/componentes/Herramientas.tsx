@@ -1,14 +1,15 @@
 import type { Herramienta } from './VistaPatron'
+import { Icono, type NombreIcono } from './Icono' // NUEVO
 
-// Cada herramienta: su nombre interno, el icono y el texto
-const HERRAMIENTAS: [Herramienta, string, string][] = [
-  ['puntada', '✕', 'Puntada'],
-  ['zona', '▦', 'Zona'],
-  ['linea', '╱', 'Línea'],
-  ['rectangulo', '▭', 'Rectángulo'],
-  ['pincel2', '2×2', ''],
-  ['pincel3', '3×3', ''],
-  ['pincel4', '4×4', ''],
+// NUEVO: cada herramienta con su nombre interno, el icono (o null) y el texto
+const HERRAMIENTAS: [Herramienta, NombreIcono | null, string][] = [
+  ['puntada', 'puntada', 'Puntada'],
+  ['zona', 'zona', 'Zona'],
+  ['linea', 'linea', 'Línea'],
+  ['rectangulo', 'rectangulo', 'Rectángulo'],
+  ['pincel2', null, '2×2'],
+  ['pincel3', null, '3×3'],
+  ['pincel4', null, '4×4'],
 ]
 
 interface Props {
@@ -24,12 +25,14 @@ export function Herramientas({ herramienta, borrar, compacta = false, alCambiar 
       {HERRAMIENTAS.map(([valor, icono, texto]) => (
         <button
           key={valor}
-          title={texto || 'Pincel ' + icono}
+          title={icono ? texto : 'Pincel ' + texto} // NUEVO
           className={herramienta === valor ? 'activa' : ''}
           // Tocar la herramienta que ya está elegida la suelta (y apaga también Borrar)
           onClick={() => (herramienta === valor ? alCambiar(null, false) : alCambiar(valor, borrar))}
         >
-          {compacta ? icono : `${icono} ${texto}`}
+          {/* NUEVO: en la barra compacta, el texto solo si no hay icono */}
+          {icono && <Icono nombre={icono} />}
+          {(!compacta || !icono) && texto}
         </button>
       ))}
       <button
@@ -38,7 +41,8 @@ export function Herramientas({ herramienta, borrar, compacta = false, alCambiar 
         // Si no hay ninguna herramienta elegida, Borrar empieza puntada a puntada
         onClick={() => alCambiar(herramienta ?? 'puntada', !borrar)}
       >
-        {compacta ? '⌫' : '⌫ Borrar'}
+        <Icono nombre="borrar" /> {/* NUEVO */}
+        {!compacta && 'Borrar'}
       </button>
     </>
   )

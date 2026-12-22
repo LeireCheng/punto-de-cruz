@@ -8,6 +8,7 @@ import { Sesion } from './componentes/Sesion'
 import { borrarDeNube, mezclar, useSincro } from './datos/useSincro'
 import { auth } from './datos/firebase'
 import { Herramientas } from './componentes/Herramientas'
+import { Icono } from './componentes/Icono' // NUEVO
 import { colorTexto } from './oxs/simbolos'
 
 // qué consideramos una pantalla pequeña (la misma condición que en index.css)
@@ -19,7 +20,7 @@ function App() {
   // useState guarda datos que, al cambiar, vuelven a dibujar la pantalla
   const [patron, setPatron] = useState<Patron | null>(null)
   const [hechas, setHechas] = useState<Uint8Array>(new Uint8Array(0))
-  // NUEVO: el progreso tal como quedó en la última sincronización
+  // el progreso tal como quedó en la última sincronización
   const [base, setBase] = useState<Uint8Array>(new Uint8Array(0))
   const [error, setError] = useState('')
   const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
@@ -32,7 +33,7 @@ function App() {
   const [mostrarPespunte, setMostrarPespunte] = useState(true)
   // null = ninguna herramienta, un dedo desplaza el patrón
   const [herramienta, setHerramienta] = useState<Herramienta | null>(null)
-  const [mostrarMiniatura, setMostrarMiniatura] = useState(true) // NUEVO
+  const [mostrarMiniatura, setMostrarMiniatura] = useState(true)
   const [borrar, setBorrar] = useState(false) // la herramienta desmarca
   // ¿se ve la columna lateral? En pantallas pequeñas empieza oculta
   const [lateralVisible, setLateralVisible] = useState(() => !window.matchMedia(PANTALLA_PEQUENA).matches)
@@ -41,9 +42,9 @@ function App() {
   // se añaden al progreso y también al historial, para que Deshacer no las borre.
   const estadoSincro = useSincro(laborId, hechas, base, (enviado, mezcla) => {
     setHechas((h) => mezclar(h, enviado, mezcla))
-    setBase(mezcla) // NUEVO: en el mismo paso que hechas
+    setBase(mezcla) // en el mismo paso que hechas
     setHistorial((lista) => lista.map((h) => mezclar(h, enviado, mezcla)))
-  }, recargarLista) // NUEVO: si cambia el nombre, se vuelve a leer la lista
+  }, recargarLista) // si cambia el nombre, se vuelve a leer la lista
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -76,7 +77,7 @@ function App() {
       if (!guardada) return
       setPatron(leerOxs(guardada.oxs))
       setHechas(guardada.hechas)
-      // NUEVO: si nunca se ha sincronizado, todo a 0: así se suman las marcas de los dos
+      // si nunca se ha sincronizado, todo a 0: así se suman las marcas de los dos
       setBase(guardada.base ?? new Uint8Array(guardada.hechas.length))
       setLaborId(id)
       setHiloActivo(null) // al abrir otro patrón no hay hilo resaltado
@@ -127,7 +128,7 @@ function App() {
     await recargarLista()
   }
 
-  // NUEVO: cambia el nombre de una labor
+  // cambia el nombre de una labor
   async function renombrarLabor(l: Labor) {
     const titulo = window.prompt('Nombre de la labor:', l.titulo)?.trim()
     if (!titulo || titulo === l.titulo) return // cancelado, vacío o sin cambios
@@ -150,7 +151,7 @@ function App() {
       // era la última labor abierta: la soltamos para que no se vuelva a guardar
       setLaborId(null)
       setHechas(new Uint8Array(0))
-      setBase(new Uint8Array(0)) // NUEVO
+      setBase(new Uint8Array(0))
     }
     await db.labores.delete(l.id)
     await recargarLista()
@@ -231,7 +232,7 @@ function App() {
                 <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
               </button>
              
-              <button onClick={() => renombrarLabor(l)}>Renombrar</button> {/* NUEVO */}
+              <button onClick={() => renombrarLabor(l)}>Renombrar</button>
               <button onClick={() => copiarLabor(l)}>Copiar</button>
               <button onClick={() => borrarLabor(l)}>Borrar</button>
             </li>
@@ -296,7 +297,7 @@ function App() {
           {/* Accesos rápidos */}
           <div className="botones">
             <button onClick={deshacer} disabled={historial.length === 0}>
-              ↶ Deshacer
+              <Icono nombre="deshacer" /> Deshacer {/* NUEVO */}
             </button>
             <button onClick={borrarTodo} style={{ gridColumn: 'span 2' }}>
               Borrar todo
@@ -307,7 +308,7 @@ function App() {
             <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
               {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
             </button>
-            {/* NUEVO */}
+           
             <button onClick={() => setMostrarMiniatura(!mostrarMiniatura)} style={{ gridColumn: 'span 3' }}>
               {mostrarMiniatura ? 'Ocultar miniatura' : 'Mostrar miniatura'}
             </button>
@@ -319,14 +320,14 @@ function App() {
         {/* barra compacta; index.css la enseña en pantallas pequeñas o con la columna oculta */}
         <div className="barra">
           <button title="Mostrar la columna" onClick={() => setLateralVisible(true)}>
-            ☰
+            <Icono nombre="menu" /> {/* NUEVO */}
           </button>
           <Herramientas compacta herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} />
           <button title="Deshacer" onClick={deshacer} disabled={historial.length === 0}>
-            ↶
+            <Icono nombre="deshacer" /> {/* NUEVO */}
           </button>
           <button title="Encajar" onClick={() => control.current?.encajar()}>
-            ⤢
+            <Icono nombre="encajar" /> {/* NUEVO */}
           </button>
           {/* El hilo seleccionado, para no olvidarlo con la lista oculta. Tocarlo lo suelta */}
           {hiloElegido && (
@@ -351,7 +352,7 @@ function App() {
             mostrarPespunte={mostrarPespunte}
             herramienta={herramienta}
             borrar={borrar}
-            mostrarMiniatura={mostrarMiniatura} // NUEVO
+            mostrarMiniatura={mostrarMiniatura}
           />
         </div>
       </section>
