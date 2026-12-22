@@ -122,6 +122,19 @@ button:disabled {
   gap: 6px;
 }
 
+/* NUEVO: selector de herramientas */
+.herramientas {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.herramientas button.activa {
+  background: #ffe08a;
+  border-color: #c9a227;
+  font-weight: 600;
+}
+
 .patron {
   min-width: 0;
   min-height: 0;
