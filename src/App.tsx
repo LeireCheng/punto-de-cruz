@@ -4,9 +4,10 @@ import type { Patron } from './oxs/tipos'
 import { VistaPatron, type ControlVista, type Herramienta } from './componentes/VistaPatron'
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
-import { Sesion } from './componentes/Sesion' // NUEVO
+import { Sesion } from './componentes/Sesion'
+import { mezclar, useSincro } from './datos/useSincro' // NUEVO
 
-// NUEVO: las herramientas y el texto de su botón
+// Las herramientas y el texto de su botón
 const HERRAMIENTAS: [Herramienta, string][] = [
   ['puntada', '✕ Puntada'],
   ['zona', '▦ Zona'],
@@ -31,7 +32,14 @@ function App() {
   // el "mando a distancia" de la vista del patrón (zoom y encajar)
   const control = useRef<ControlVista>(null)
   const [mostrarPespunte, setMostrarPespunte] = useState(true)
-  const [herramienta, setHerramienta] = useState<Herramienta>('puntada') // NUEVO
+  const [herramienta, setHerramienta] = useState<Herramienta>('puntada')
+
+  // NUEVO: sincroniza la labor abierta. Cuando llegan marcas del otro dispositivo
+  // se añaden al progreso y también al historial, para que Deshacer no las borre.
+  const estadoSincro = useSincro(laborId, hechas, (enviado, mezcla) => {
+    setHechas((h) => mezclar(h, enviado, mezcla))
+    setHistorial((lista) => lista.map((h) => mezclar(h, enviado, mezcla)))
+  })
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -139,7 +147,7 @@ function App() {
     return (
       <main className="inicio">
         <h1>Punto de cruz</h1>
-        <Sesion /> {/* NUEVO */}
+        <Sesion />
         <h3>Mis labores</h3>
         {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
         <ul>
@@ -192,9 +200,10 @@ function App() {
           <div className="barra-progreso">
             <div style={{ width: `${porcentaje}%` }} />
           </div>
+          <span className="dato">{estadoSincro}</span> {/* NUEVO */}
         </div>
 
-        {/* NUEVO: selector de herramienta */}
+        {/* Selector de herramienta */}
         <div className="herramientas">
           {HERRAMIENTAS.map(([valor, texto]) => (
             <button

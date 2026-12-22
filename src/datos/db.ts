@@ -6,6 +6,7 @@ export interface Labor {
   titulo: string
   oxs: string // el archivo original completo, para poder volver a abrirlo
   hechas: Uint8Array // progreso: 1 = hecha, 0 = pendiente
+  base?: Uint8Array // NUEVO: progreso en la última sincronización (no existe hasta la primera)
   actualizado: number // fecha del último cambio, en milisegundos
 }
 
