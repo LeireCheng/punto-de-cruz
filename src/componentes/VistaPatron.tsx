@@ -46,10 +46,11 @@ function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
   return { lado, x: (v.x + px) * f - px, y: (v.y + py) * f - py }
 }
 
-// NUEVO: herramientas de marcado. 'puntada' = la de siempre (tocar o arrastrar);
+// Herramientas de marcado. 'puntada' = la de siempre (tocar o arrastrar);
 // 'zona' = todo el trozo del mismo color; 'pincel2/3/4' = cuadrado de 2x2, 3x3 o 4x4;
-// 'linea' = recta entre donde apoyas el dedo y donde lo levantas
-export type Herramienta = 'puntada' | 'zona' | 'pincel2' | 'pincel3' | 'pincel4' | 'linea'
+// 'linea' = recta entre donde apoyas el dedo y donde lo levantas;
+// 'rectangulo' = todo lo que queda entre esas dos esquinas (NUEVO)
+export type Herramienta = 'puntada' | 'zona' | 'pincel2' | 'pincel3' | 'pincel4' | 'linea' | 'rectangulo'
 
 // el "mando a distancia" de la vista: funciones que App puede llamar desde sus botones
 export interface ControlVista {
@@ -66,7 +67,8 @@ interface Props {
   hiloActivo: number | null // hilo resaltado (los demás se atenúan)
   alTerminarTrazo: (copiaAntes: Uint8Array) => void // para poder deshacer el trazo
   mostrarPespunte: boolean
-  herramienta: Herramienta // NUEVO
+  herramienta: Herramienta | null // NUEVO: null = ninguna, un dedo desplaza el patrón
+  borrar: boolean // NUEVO: true = la herramienta desmarca
   control?: Ref<ControlVista> // aquí dejamos el mando a distancia
 }
 
@@ -80,6 +82,7 @@ export function VistaPatron({
   control,
   mostrarPespunte,
   herramienta,
+  borrar,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [tamano, setTamano] = useState({ ancho: 0, alto: 0 }) // tamaño del canvas en pantalla
@@ -87,14 +90,15 @@ export function VistaPatron({
   // useRef guarda datos que NO necesitan redibujar la pantalla al cambiar
   const punteros = useRef(new Map<number, Punto>()) // dedos (o ratón) apoyados ahora mismo
   const moviendo = useRef(false) // true = el gesto actual desplaza el patrón en vez de marcar
-  // el trazo que se está pintando: si marca o desmarca, última celda pintada y
-  // copia del progreso de antes de empezar (por si hay que deshacerlo)
+  // NUEVO: el trazo que se está pintando
   const trazo = useRef<{
-    valor: number | null
-    ultima: Punto | null
-    inicio: Punto | null // NUEVO: celda donde empezó el trazo (para la línea)
-    copia: Uint8Array
+    ultima: Punto | null // última celda por la que ha pasado
+    inicio: Punto | null // celda donde empezó
+    copia: Uint8Array // progreso de antes de empezar, por si hay que deshacerlo
+    cambiado: boolean // ¿ha cambiado alguna celda?
   } | null>(null)
+  // NUEVO: línea o rectángulo a medio trazar. Solo se dibuja; se marca al levantar el dedo
+  const [previa, setPrevia] = useState<{ a: Punto; b: Punto; celdas: Punto[] } | null>(null)
   const encuadrado = useRef<Patron | null>(null)
 
   // el canvas ocupa el ancho disponible; ResizeObserver nos avisa si cambia
@@ -276,6 +280,22 @@ export function VistaPatron({
       ctx.lineCap = 'butt'
     }
 
+    // 6b. NUEVO: vista previa de la línea o el rectángulo (azul al marcar, roja al borrar)
+    if (previa) {
+      ctx.fillStyle = borrar ? 'rgba(192, 40, 60, 0.45)' : 'rgba(30, 110, 220, 0.5)'
+      for (const c of previa.celdas) ctx.fillRect(c.x * lado, c.y * lado, lado, lado)
+      if (herramienta === 'rectangulo') {
+        ctx.strokeStyle = borrar ? '#c0283c' : '#14509b'
+        ctx.lineWidth = 2
+        ctx.strokeRect(
+          Math.min(previa.a.x, previa.b.x) * lado,
+          Math.min(previa.a.y, previa.b.y) * lado,
+          (Math.abs(previa.a.x - previa.b.x) + 1) * lado,
+          (Math.abs(previa.a.y - previa.b.y) + 1) * lado,
+        )
+      }
+    }
+
     // 7. Reglas con la numeración de las puntadas en los cuatro lados. Se dibujan en coordenadas de pantalla para que se queden fijas en el borde.
     ctx.setTransform(densidad, 0, 0, densidad, 0, 0)
     const W = tamano.ancho
@@ -318,7 +338,7 @@ export function VistaPatron({
     linea(ctx, 0, H - REGLA, W, H - REGLA)
     linea(ctx, REGLA, 0, REGLA, H)
     linea(ctx, W - REGLA, 0, W - REGLA, H)
-  }, [patron, hechas, hiloActivo, vista, tamano, mostrarPespunte])
+  }, [patron, hechas, hiloActivo, vista, tamano, mostrarPespunte, previa, borrar, herramienta])
 
   // ---------- Gestos con el dedo, el lápiz o el ratón ----------
 
@@ -328,7 +348,7 @@ export function VistaPatron({
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
-  // ---------- NUEVO: herramientas de marcado ----------
+  // ---------- Herramientas de marcado ----------
 
   // Celda (columna y fila) que hay bajo un punto de la pantalla
   function celdaEn(p: Punto): Punto {
@@ -413,19 +433,29 @@ export function VistaPatron({
     return resultado
   }
 
-  // Marca o desmarca una lista de celdas. La primera celda permitida del trazo decide:
-  // si estaba sin hacer, el trazo marca; si ya estaba hecha, desmarca.
+  // NUEVO: todas las celdas del rectángulo que tiene a y b como esquinas opuestas
+  function rectangulo(a: Punto, b: Punto): Punto[] {
+    const celdas: Punto[] = []
+    // Solo la parte que cae dentro del patrón
+    const x0 = Math.max(0, Math.min(a.x, b.x))
+    const x1 = Math.min(patron.ancho - 1, Math.max(a.x, b.x))
+    const y0 = Math.max(0, Math.min(a.y, b.y))
+    const y1 = Math.min(patron.alto - 1, Math.max(a.y, b.y))
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) celdas.push({ x, y })
+    }
+    return celdas
+  }
+
+  // NUEVO: marca las celdas o, si está activado Borrar, las desmarca.
+  // Ya no depende de cómo estuviera la primera celda.
   function aplicar(celdas: Punto[]) {
     const t = trazo.current
     if (!t) return
-    const indices: number[] = []
-    for (const c of celdas) {
-      if (!permitida(c.x, c.y)) continue
-      const i = c.y * patron.ancho + c.x
-      if (t.valor === null) t.valor = t.copia[i] ? 0 : 1
-      indices.push(i)
-    }
-    if (t.valor !== null && indices.length > 0) alPintar(indices, t.valor)
+    const valor = borrar ? 0 : 1
+    const indices = celdas.filter((c) => permitida(c.x, c.y)).map((c) => c.y * patron.ancho + c.x)
+    if (indices.some((i) => t.copia[i] !== valor)) t.cambiado = true
+    if (indices.length > 0) alPintar(indices, valor)
   }
 
   // Lo que hace la herramienta elegida cuando el dedo está en el punto p
@@ -433,20 +463,20 @@ export function VistaPatron({
     const t = trazo.current
     if (!t) return
     const destino = celdaEn(p)
+    const inicio = t.inicio ?? destino
     if (herramienta === 'zona') {
       // La zona se marca de golpe al apoyar el dedo; mover el dedo después no hace nada
       if (t.inicio === null) aplicar(zona(destino))
-    } else if (herramienta === 'linea') {
-      // Línea "elástica": deshacemos la línea anterior y dibujamos la nueva hasta el dedo
-      if (t.inicio === null) t.inicio = destino
-      alRestaurar(t.copia)
-      aplicar(recta(t.inicio, destino))
+    } else if (herramienta === 'linea' || herramienta === 'rectangulo') {
+      // NUEVO: de momento solo se enseña; se aplica en alLevantar
+      const celdas = herramienta === 'linea' ? recta(inicio, destino) : rectangulo(inicio, destino)
+      setPrevia({ a: inicio, b: destino, celdas: celdas.filter((c) => permitida(c.x, c.y)) })
     } else {
       // Puntada o pincel: recta desde la última posición (para no saltarse celdas), ampliada
       const n = herramienta === 'pincel2' ? 2 : herramienta === 'pincel3' ? 3 : herramienta === 'pincel4' ? 4 : 1
       aplicar(ampliar(recta(t.ultima ?? destino, destino), n))
     }
-    if (t.inicio === null) t.inicio = destino
+    t.inicio = inicio
     t.ultima = destino
   }
 
@@ -455,17 +485,17 @@ export function VistaPatron({
     const p = posicion(e)
     punteros.current.set(e.pointerId, p)
     if (punteros.current.size === 1) {
-      // con el ratón, Ctrl + arrastrar (o el botón derecho o central) desplaza; si no, se pinta
-      const desplazarConRaton = e.pointerType === 'mouse' && (e.ctrlKey || e.button !== 0)
-      moviendo.current = desplazarConRaton
-      trazo.current = desplazarConRaton
-        ? null
-        : { valor: null, ultima: null, inicio: null, copia: hechas.slice() }
-      usarHerramienta(p) // NUEVO
+      // NUEVO: sin herramienta, un dedo desplaza. Con el ratón también desplazan
+      // Ctrl + arrastrar y los botones derecho y central
+      const desplazar = herramienta === null || (e.pointerType === 'mouse' && (e.ctrlKey || e.button !== 0))
+      moviendo.current = desplazar
+      trazo.current = desplazar ? null : { ultima: null, inicio: null, copia: hechas.slice(), cambiado: false }
+      usarHerramienta(p)
     } else {
       // ha llegado el segundo dedo: era un gesto de desplazar o hacer zoom, no de pintar.
       // Deshacemos lo que el primer dedo haya podido marcar en ese instante.
-      if (trazo.current) alRestaurar(trazo.current.copia)
+      if (trazo.current?.cambiado) alRestaurar(trazo.current.copia)
+      setPrevia(null) // NUEVO
       trazo.current = null
       moviendo.current = true
     }
@@ -478,10 +508,10 @@ export function VistaPatron({
 
     if (punteros.current.size === 1) {
       if (moviendo.current) {
-        // Ctrl + ratón, o el dedo que queda tras levantar uno de los dos: desplazar
+        // Sin herramienta, Ctrl + ratón, o el dedo que queda tras levantar uno de los dos: desplazar
         setVista((v) => ({ ...v, x: v.x - (actual.x - anterior.x), y: v.y - (actual.y - anterior.y) }))
       } else {
-        usarHerramienta(actual) // NUEVO: un dedo o el ratón sin Ctrl: pintar
+        usarHerramienta(actual) // un dedo o el ratón sin Ctrl: pintar
       }
     } else if (punteros.current.size === 2) {
       // Dos dedos: zoom según cómo cambia la distancia entre ellos,
@@ -507,8 +537,12 @@ export function VistaPatron({
   function alLevantar(e: PointerEvent<HTMLCanvasElement>) {
     punteros.current.delete(e.pointerId)
     if (punteros.current.size === 0) {
-      // si el trazo ha marcado o desmarcado algo, se avisa para guardarlo en el historial
-      if (trazo.current && trazo.current.valor !== null) alTerminarTrazo(trazo.current.copia)
+      // NUEVO: ahora sí se marca la línea o el rectángulo que se estaba enseñando
+      // (si el sistema ha cancelado el gesto, no se marca nada)
+      if (previa && e.type !== 'pointercancel') aplicar(previa.celdas)
+      setPrevia(null)
+      // si el trazo ha cambiado algo, se avisa para guardarlo en el historial
+      if (trazo.current?.cambiado) alTerminarTrazo(trazo.current.copia)
       trazo.current = null
       moviendo.current = false
     }
@@ -540,6 +574,7 @@ export function VistaPatron({
         width: '100%',
         height: '100%',
         touchAction: 'none',
+        cursor: herramienta === null ? 'grab' : 'crosshair', // NUEVO
         border: '1px solid #c9bfae',
         borderRadius: 8,
       }}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
-import { Bytes, doc, onSnapshot, runTransaction } from 'firebase/firestore'
+import { Bytes, deleteDoc, doc, onSnapshot, runTransaction } from 'firebase/firestore'
 import { auth, nube } from './firebase'
 import { db } from './db'
 
@@ -36,6 +36,13 @@ async function mezclarConNube(uid: string, id: string, titulo: string, local: Ui
     }
     return mezcla
   })
+}
+
+// NUEVO: borra de la nube las marcas de una labor. Sin conexión, Firestore
+// lo deja apuntado y lo hace al volver la red.
+export async function borrarDeNube(id: string) {
+  const uid = auth.currentUser?.uid
+  if (uid) await deleteDoc(doc(nube, 'usuarios', uid, 'labores', id))
 }
 
 // Mantiene sincronizada la labor abierta. Devuelve un texto con el estado.

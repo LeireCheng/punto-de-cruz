@@ -5,17 +5,13 @@ import { VistaPatron, type ControlVista, type Herramienta } from './componentes/
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
 import { Sesion } from './componentes/Sesion'
-import { mezclar, useSincro } from './datos/useSincro' // NUEVO
+import { borrarDeNube, mezclar, useSincro } from './datos/useSincro' // NUEVO: borrarDeNube
+import { auth } from './datos/firebase' // NUEVO
+import { Herramientas } from './componentes/Herramientas' // NUEVO
+import { colorTexto } from './oxs/simbolos' // NUEVO
 
-// Las herramientas y el texto de su botón
-const HERRAMIENTAS: [Herramienta, string][] = [
-  ['puntada', '✕ Puntada'],
-  ['zona', '▦ Zona'],
-  ['linea', '╱ Línea'],
-  ['pincel2', '2×2'],
-  ['pincel3', '3×3'],
-  ['pincel4', '4×4'],
-]
+// NUEVO: qué consideramos una pantalla pequeña (la misma condición que en index.css)
+const PANTALLA_PEQUENA = '(max-width: 700px), (max-height: 500px)'
 
 const MAX_HISTORIAL = 50 // cuántos pasos se pueden deshacer
 
@@ -32,9 +28,13 @@ function App() {
   // el "mando a distancia" de la vista del patrón (zoom y encajar)
   const control = useRef<ControlVista>(null)
   const [mostrarPespunte, setMostrarPespunte] = useState(true)
-  const [herramienta, setHerramienta] = useState<Herramienta>('puntada')
+  // NUEVO: null = ninguna herramienta, un dedo desplaza el patrón
+  const [herramienta, setHerramienta] = useState<Herramienta | null>(null)
+  const [borrar, setBorrar] = useState(false) // NUEVO: la herramienta desmarca
+  // NUEVO: ¿se ve la columna lateral? En pantallas pequeñas empieza oculta
+  const [lateralVisible, setLateralVisible] = useState(() => !window.matchMedia(PANTALLA_PEQUENA).matches)
 
-  // NUEVO: sincroniza la labor abierta. Cuando llegan marcas del otro dispositivo
+  // Sincroniza la labor abierta. Cuando llegan marcas del otro dispositivo
   // se añaden al progreso y también al historial, para que Deshacer no las borre.
   const estadoSincro = useSincro(laborId, hechas, (enviado, mezcla) => {
     setHechas((h) => mezclar(h, enviado, mezcla))
@@ -58,26 +58,23 @@ function App() {
     if (laborId) await db.labores.update(laborId, { hechas, actualizado: Date.now() })
   }
 
-  // abre un patrón. Si ya estaba guardado, recupera su progreso.
-  async function abrir(texto: string) {
+  // NUEVO: los botones de herramientas los usan la columna y la barra compacta
+  function cambiarHerramienta(nueva: Herramienta | null, nuevoBorrar: boolean) {
+    setHerramienta(nueva)
+    setBorrar(nuevoBorrar)
+  }
+
+  // NUEVO: abre una labor que ya está guardada en este dispositivo
+  async function abrirLabor(id: string) {
     try {
       await guardarAhora() // por si veníamos de otra labor
-      const nuevo = leerOxs(texto)
-      const id = await huella(texto)
       const guardada = await db.labores.get(id)
-      if (!guardada) {
-        await db.labores.put({
-          id,
-          titulo: nuevo.titulo,
-          oxs: texto,
-          hechas: new Uint8Array(nuevo.ancho * nuevo.alto),
-          actualizado: Date.now(),
-        })
-      }
-      setPatron(nuevo)
-      setHechas(guardada ? guardada.hechas : new Uint8Array(nuevo.ancho * nuevo.alto))
+      if (!guardada) return
+      setPatron(leerOxs(guardada.oxs))
+      setHechas(guardada.hechas)
       setLaborId(id)
       setHiloActivo(null) // al abrir otro patrón no hay hilo resaltado
+      cambiarHerramienta(null, false) // se abre sin herramienta, para no marcar sin querer
       setHistorial([]) // el historial es de cada labor
       setError('')
       await recargarLista()
@@ -86,9 +83,67 @@ function App() {
     }
   }
 
+  // NUEVO: importa un archivo .oxs (si ya estaba, conserva su progreso) y lo abre
+  async function importar(texto: string) {
+    try {
+      const nuevo = leerOxs(texto)
+      const id = await huella(texto)
+      if (!(await db.labores.get(id))) {
+        await db.labores.put({
+          id,
+          titulo: nuevo.titulo,
+          oxs: texto,
+          hechas: new Uint8Array(nuevo.ancho * nuevo.alto),
+          actualizado: Date.now(),
+        })
+      }
+      await abrirLabor(id)
+    } catch (err) {
+      setError(String(err))
+    }
+  }
+
+  // NUEVO: duplica una labor con su progreso. El id de la copia es la huella del
+  // archivo + "-2", "-3"... Así, si haces la misma copia en el otro dispositivo,
+  // las dos tienen el mismo id y se sincronizan.
+  async function copiarLabor(l: Labor) {
+    const original = l.id.split('-')[0]
+    let n = 2
+    while (await db.labores.get(`${original}-${n}`)) n++
+    const titulo = l.titulo.replace(/ \(copia \d+\)$/, '') // sin el "(copia 1)" si ya era una copia
+    await db.labores.put({
+      id: `${original}-${n}`,
+      titulo: `${titulo} (copia ${n - 1})`,
+      oxs: l.oxs,
+      hechas: l.hechas.slice(),
+      actualizado: Date.now(),
+    })
+    await recargarLista()
+  }
+
+  // NUEVO: borra una labor de este dispositivo y, si quieres, también de la nube
+  async function borrarLabor(l: Labor) {
+    if (!window.confirm(`¿Borrar "${l.titulo}" de este dispositivo?`)) return
+    const tambienNube =
+      auth.currentUser !== null &&
+      window.confirm(
+        '¿Borrar también las marcas guardadas en la nube?\n\n' +
+          'Aceptar: se borran de la nube.\n' +
+          'Cancelar: se conservan, y las recuperarás si vuelves a importar el patrón.',
+      )
+    if (l.id === laborId) {
+      // era la última labor abierta: la soltamos para que no se vuelva a guardar
+      setLaborId(null)
+      setHechas(new Uint8Array(0))
+    }
+    await db.labores.delete(l.id)
+    await recargarLista()
+    if (tambienNube) borrarDeNube(l.id).catch((err) => setError(String(err)))
+  }
+
   async function alElegirArchivo(e: ChangeEvent<HTMLInputElement>) {
     const archivo = e.target.files?.[0]
-    if (archivo) await abrir(await archivo.text())
+    if (archivo) await importar(await archivo.text())
   }
 
   // volver a la lista de labores
@@ -133,8 +188,9 @@ function App() {
   // Borra todo el progreso de la labor abierta, tras pedir confirmación
   function borrarTodo() {
     if (!patron) return
+    const titulo = labores.find((l) => l.id === laborId)?.titulo ?? patron.titulo // NUEVO: distingue las copias
     const seguro = window.confirm(
-      `¿Seguro que quieres borrar todo lo marcado en "${patron.titulo}"? ` +
+      `¿Seguro que quieres borrar todo lo marcado en "${titulo}"? ` +
         'Podrás recuperarlo con Deshacer mientras no cierres la labor.',
     )
     if (!seguro) return
@@ -150,11 +206,17 @@ function App() {
         <Sesion />
         <h3>Mis labores</h3>
         {labores.length === 0 && <p>Todavía no hay ninguna. Importa un archivo .oxs.</p>}
-        <ul>
+        <ul className="labores">
           {labores.map((l) => (
             <li key={l.id}>
-              <button onClick={() => abrir(l.oxs)}>{l.titulo}</button>{' '}
-              <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
+              <button className="abrir" onClick={() => abrirLabor(l.id)}>
+                {l.titulo}
+                <br />
+                <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
+              </button>
+              {/* NUEVO */}
+              <button onClick={() => copiarLabor(l)}>Copiar</button>
+              <button onClick={() => borrarLabor(l)}>Borrar</button>
             </li>
           ))}
         </ul>
@@ -171,80 +233,105 @@ function App() {
   const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
+  // NUEVO: el título guardado, que en las copias lleva "(copia 1)"
+  const titulo = labores.find((l) => l.id === laborId)?.titulo ?? patron.titulo
+  const hiloElegido = hiloActivo === null ? null : patron.hilos[hiloActivo - 1] // NUEVO
   // Tamaño en cm: puntadas / ct * 2,54 cm/pulgada
   const cm = (puntadas: number) => ((puntadas / patron.telaCt) * 2.54).toLocaleString('es-ES', {maximumFractionDigits: 1})
 
   return (
-    <main className="labor">
-      <aside className="lateral">
-        <div>
-          <button onClick={volver}>← Mis labores</button>
-        </div>
+    <main className={lateralVisible ? 'labor' : 'labor sin-lateral'}>
+      {/* NUEVO: la columna solo se dibuja si está visible */}
+      {lateralVisible && (
+        <aside className="lateral">
+          <div className="cabecera">
+            <button onClick={volver}>← Mis labores</button>
+            <button onClick={() => setLateralVisible(false)}>« Ocultar</button> {/* NUEVO */}
+          </div>
 
-        {/* Nombre del patrón */}
-        <div>
-          <h2>{patron.titulo}</h2>
-          <span className="dato">
-            {patron.ancho} × {patron.alto} ({cm(patron.ancho)} × {cm(patron.alto)} cm) · {patron.telaCt}ct · {patron.hilos.length} hilos
-          </span>
-        </div>
-
-        {/* Hilos */}
-        <Leyenda patron={patron} hechas={hechas} hiloActivo={hiloActivo} alElegir={setHiloActivo} />
-
-        {/* Progreso */}
-        <div>
+          {/* Nombre del patrón */}
           <div>
-            {hechasTotal} de {total} puntadas · <strong>{porcentaje.toFixed(1)} %</strong>
+            <h2>{titulo}</h2>
+            <span className="dato">
+              {patron.ancho} × {patron.alto} ({cm(patron.ancho)} × {cm(patron.alto)} cm) · {patron.telaCt}ct · {patron.hilos.length} hilos
+            </span>
           </div>
-          <div className="barra-progreso">
-            <div style={{ width: `${porcentaje}%` }} />
-          </div>
-          <span className="dato">{estadoSincro}</span> {/* NUEVO */}
-        </div>
 
-        {/* Selector de herramienta */}
-        <div className="herramientas">
-          {HERRAMIENTAS.map(([valor, texto]) => (
-            <button
-              key={valor}
-              className={herramienta === valor ? 'activa' : ''}
-              onClick={() => setHerramienta(valor)}
-            >
-              {texto}
+          {/* Hilos */}
+          <Leyenda patron={patron} hechas={hechas} hiloActivo={hiloActivo} alElegir={setHiloActivo} />
+
+          {/* Progreso */}
+          <div>
+            <div>
+              {hechasTotal} de {total} puntadas · <strong>{porcentaje.toFixed(1)} %</strong>
+            </div>
+            <div className="barra-progreso">
+              <div style={{ width: `${porcentaje}%` }} />
+            </div>
+            <span className="dato">{estadoSincro}</span>
+          </div>
+
+          {/* Selector de herramienta */}
+          <div className="herramientas">
+            <Herramientas herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} /> {/* NUEVO */}
+          </div>
+
+          {/* Accesos rápidos */}
+          <div className="botones">
+            <button onClick={deshacer} disabled={historial.length === 0}>
+              ↶ Deshacer
             </button>
-          ))}
-        </div>
-
-        {/* Accesos rápidos */}
-        <div className="botones">
-          <button onClick={deshacer} disabled={historial.length === 0}>
-            ↶ Deshacer
-          </button>
-          <button onClick={borrarTodo} style={{ gridColumn: 'span 2' }}>
-            Borrar todo
-          </button>
-          <button onClick={() => control.current?.alejar()}>−</button>
-          <button onClick={() => control.current?.acercar()}>+</button>
-          <button onClick={() => control.current?.encajar()}>Encajar</button>
-                    <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
-            {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
-          </button>
-        </div>
-      </aside>
+            <button onClick={borrarTodo} style={{ gridColumn: 'span 2' }}>
+              Borrar todo
+            </button>
+            <button onClick={() => control.current?.alejar()}>−</button>
+            <button onClick={() => control.current?.acercar()}>+</button>
+            <button onClick={() => control.current?.encajar()}>Encajar</button>
+            <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
+              {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
+            </button>
+          </div>
+        </aside>
+      )}
 
       <section className="patron">
-        <VistaPatron
-          patron={patron}
-          hechas={hechas}
-          alPintar={pintar}
-          alRestaurar={setHechas}
-          hiloActivo={hiloActivo}
-          alTerminarTrazo={anotarEnHistorial}
-          control={control}
-          mostrarPespunte={mostrarPespunte}
-          herramienta={herramienta}
-        />
+        {/* NUEVO: barra compacta; index.css la enseña en pantallas pequeñas o con la columna oculta */}
+        <div className="barra">
+          <button title="Mostrar la columna" onClick={() => setLateralVisible(true)}>
+            ☰
+          </button>
+          <Herramientas compacta herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} />
+          <button title="Deshacer" onClick={deshacer} disabled={historial.length === 0}>
+            ↶
+          </button>
+          <button title="Encajar" onClick={() => control.current?.encajar()}>
+            ⤢
+          </button>
+          {/* El hilo seleccionado, para no olvidarlo con la lista oculta. Tocarlo lo suelta */}
+          {hiloElegido && (
+            <button
+              title="Dejar de resaltar este hilo"
+              style={{ background: hiloElegido.color, color: colorTexto(hiloElegido.color) }}
+              onClick={() => setHiloActivo(null)}
+            >
+              {hiloElegido.simbolo} {hiloElegido.codigo}
+            </button>
+          )}
+        </div>
+        <div className="lienzo">
+          <VistaPatron
+            patron={patron}
+            hechas={hechas}
+            alPintar={pintar}
+            alRestaurar={setHechas}
+            hiloActivo={hiloActivo}
+            alTerminarTrazo={anotarEnHistorial}
+            control={control}
+            mostrarPespunte={mostrarPespunte}
+            herramienta={herramienta}
+            borrar={borrar} // NUEVO
+          />
+        </div>
       </section>
     </main>
   )
