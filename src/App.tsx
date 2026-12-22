@@ -5,12 +5,12 @@ import { VistaPatron, type ControlVista, type Herramienta } from './componentes/
 import { db, huella, type Labor } from './datos/db'
 import { Leyenda } from './componentes/Leyenda'
 import { Sesion } from './componentes/Sesion'
-import { borrarDeNube, mezclar, useSincro } from './datos/useSincro' // NUEVO: borrarDeNube
-import { auth } from './datos/firebase' // NUEVO
-import { Herramientas } from './componentes/Herramientas' // NUEVO
-import { colorTexto } from './oxs/simbolos' // NUEVO
+import { borrarDeNube, mezclar, useSincro } from './datos/useSincro'
+import { auth } from './datos/firebase'
+import { Herramientas } from './componentes/Herramientas'
+import { colorTexto } from './oxs/simbolos'
 
-// NUEVO: qué consideramos una pantalla pequeña (la misma condición que en index.css)
+// qué consideramos una pantalla pequeña (la misma condición que en index.css)
 const PANTALLA_PEQUENA = '(max-width: 700px), (max-height: 500px)'
 
 const MAX_HISTORIAL = 50 // cuántos pasos se pueden deshacer
@@ -19,6 +19,8 @@ function App() {
   // useState guarda datos que, al cambiar, vuelven a dibujar la pantalla
   const [patron, setPatron] = useState<Patron | null>(null)
   const [hechas, setHechas] = useState<Uint8Array>(new Uint8Array(0))
+  // NUEVO: el progreso tal como quedó en la última sincronización
+  const [base, setBase] = useState<Uint8Array>(new Uint8Array(0))
   const [error, setError] = useState('')
   const [laborId, setLaborId] = useState<string | null>(null) // labor abierta
   const [labores, setLabores] = useState<Labor[]>([]) // labores guardadas
@@ -28,18 +30,20 @@ function App() {
   // el "mando a distancia" de la vista del patrón (zoom y encajar)
   const control = useRef<ControlVista>(null)
   const [mostrarPespunte, setMostrarPespunte] = useState(true)
-  // NUEVO: null = ninguna herramienta, un dedo desplaza el patrón
+  // null = ninguna herramienta, un dedo desplaza el patrón
   const [herramienta, setHerramienta] = useState<Herramienta | null>(null)
-  const [borrar, setBorrar] = useState(false) // NUEVO: la herramienta desmarca
-  // NUEVO: ¿se ve la columna lateral? En pantallas pequeñas empieza oculta
+  const [mostrarMiniatura, setMostrarMiniatura] = useState(true) // NUEVO
+  const [borrar, setBorrar] = useState(false) // la herramienta desmarca
+  // ¿se ve la columna lateral? En pantallas pequeñas empieza oculta
   const [lateralVisible, setLateralVisible] = useState(() => !window.matchMedia(PANTALLA_PEQUENA).matches)
 
   // Sincroniza la labor abierta. Cuando llegan marcas del otro dispositivo
   // se añaden al progreso y también al historial, para que Deshacer no las borre.
-  const estadoSincro = useSincro(laborId, hechas, (enviado, mezcla) => {
+  const estadoSincro = useSincro(laborId, hechas, base, (enviado, mezcla) => {
     setHechas((h) => mezclar(h, enviado, mezcla))
+    setBase(mezcla) // NUEVO: en el mismo paso que hechas
     setHistorial((lista) => lista.map((h) => mezclar(h, enviado, mezcla)))
-  })
+  }, recargarLista) // NUEVO: si cambia el nombre, se vuelve a leer la lista
 
   // lee de la base de datos la lista de labores, la más reciente primero
   async function recargarLista() {
@@ -55,16 +59,16 @@ function App() {
 
   // guarda ya el progreso de la labor abierta (sin esperar los 300 ms)
   async function guardarAhora() {
-    if (laborId) await db.labores.update(laborId, { hechas, actualizado: Date.now() })
+    if (laborId) await db.labores.update(laborId, { hechas, base, actualizado: Date.now() })
   }
 
-  // NUEVO: los botones de herramientas los usan la columna y la barra compacta
+  // los botones de herramientas los usan la columna y la barra compacta
   function cambiarHerramienta(nueva: Herramienta | null, nuevoBorrar: boolean) {
     setHerramienta(nueva)
     setBorrar(nuevoBorrar)
   }
 
-  // NUEVO: abre una labor que ya está guardada en este dispositivo
+  // abre una labor que ya está guardada en este dispositivo
   async function abrirLabor(id: string) {
     try {
       await guardarAhora() // por si veníamos de otra labor
@@ -72,6 +76,8 @@ function App() {
       if (!guardada) return
       setPatron(leerOxs(guardada.oxs))
       setHechas(guardada.hechas)
+      // NUEVO: si nunca se ha sincronizado, todo a 0: así se suman las marcas de los dos
+      setBase(guardada.base ?? new Uint8Array(guardada.hechas.length))
       setLaborId(id)
       setHiloActivo(null) // al abrir otro patrón no hay hilo resaltado
       cambiarHerramienta(null, false) // se abre sin herramienta, para no marcar sin querer
@@ -83,7 +89,7 @@ function App() {
     }
   }
 
-  // NUEVO: importa un archivo .oxs (si ya estaba, conserva su progreso) y lo abre
+  // importa un archivo .oxs (si ya estaba, conserva su progreso) y lo abre
   async function importar(texto: string) {
     try {
       const nuevo = leerOxs(texto)
@@ -103,7 +109,7 @@ function App() {
     }
   }
 
-  // NUEVO: duplica una labor con su progreso. El id de la copia es la huella del
+  // duplica una labor con su progreso. El id de la copia es la huella del
   // archivo + "-2", "-3"... Así, si haces la misma copia en el otro dispositivo,
   // las dos tienen el mismo id y se sincronizan.
   async function copiarLabor(l: Labor) {
@@ -121,7 +127,16 @@ function App() {
     await recargarLista()
   }
 
-  // NUEVO: borra una labor de este dispositivo y, si quieres, también de la nube
+  // NUEVO: cambia el nombre de una labor
+  async function renombrarLabor(l: Labor) {
+    const titulo = window.prompt('Nombre de la labor:', l.titulo)?.trim()
+    if (!titulo || titulo === l.titulo) return // cancelado, vacío o sin cambios
+    // tituloBase recuerda el nombre anterior: así, al sincronizar, se sabe que lo has cambiado aquí
+    await db.labores.update(l.id, { titulo, tituloBase: l.tituloBase ?? l.titulo })
+    await recargarLista()
+  }
+
+  // borra una labor de este dispositivo y, si quieres, también de la nube
   async function borrarLabor(l: Labor) {
     if (!window.confirm(`¿Borrar "${l.titulo}" de este dispositivo?`)) return
     const tambienNube =
@@ -135,6 +150,7 @@ function App() {
       // era la última labor abierta: la soltamos para que no se vuelva a guardar
       setLaborId(null)
       setHechas(new Uint8Array(0))
+      setBase(new Uint8Array(0)) // NUEVO
     }
     await db.labores.delete(l.id)
     await recargarLista()
@@ -157,10 +173,10 @@ function App() {
   useEffect(() => {
     if (!laborId) return
     const temporizador = setTimeout(async () => {
-      await db.labores.update(laborId, { hechas, actualizado: Date.now() })
+      await db.labores.update(laborId, { hechas, base, actualizado: Date.now() })
     }, 300)
     return () => clearTimeout(temporizador)
-  }, [hechas, laborId])
+  }, [hechas, base, laborId])
 
   // Pone varias celdas a 1 (hechas) o a 0 (pendientes) de una vez
   function pintar(indices: number[], valor: number) {
@@ -188,7 +204,7 @@ function App() {
   // Borra todo el progreso de la labor abierta, tras pedir confirmación
   function borrarTodo() {
     if (!patron) return
-    const titulo = labores.find((l) => l.id === laborId)?.titulo ?? patron.titulo // NUEVO: distingue las copias
+    const titulo = labores.find((l) => l.id === laborId)?.titulo ?? patron.titulo // distingue las copias
     const seguro = window.confirm(
       `¿Seguro que quieres borrar todo lo marcado en "${titulo}"? ` +
         'Podrás recuperarlo con Deshacer mientras no cierres la labor.',
@@ -214,7 +230,8 @@ function App() {
                 <br />
                 <span className="dato">{l.hechas.reduce((s, h) => s + h, 0)} puntadas hechas</span>
               </button>
-              {/* NUEVO */}
+             
+              <button onClick={() => renombrarLabor(l)}>Renombrar</button> {/* NUEVO */}
               <button onClick={() => copiarLabor(l)}>Copiar</button>
               <button onClick={() => borrarLabor(l)}>Borrar</button>
             </li>
@@ -233,20 +250,20 @@ function App() {
   const total = patron.celdas.filter((c, i) => c > 0 || patron.parcialEn[i] > 0).length
   const hechasTotal = hechas.reduce((suma, h) => suma + h, 0)
   const porcentaje = (100 * hechasTotal) / total
-  // NUEVO: el título guardado, que en las copias lleva "(copia 1)"
+  // el título guardado, que en las copias lleva "(copia 1)"
   const titulo = labores.find((l) => l.id === laborId)?.titulo ?? patron.titulo
-  const hiloElegido = hiloActivo === null ? null : patron.hilos[hiloActivo - 1] // NUEVO
+  const hiloElegido = hiloActivo === null ? null : patron.hilos[hiloActivo - 1]
   // Tamaño en cm: puntadas / ct * 2,54 cm/pulgada
   const cm = (puntadas: number) => ((puntadas / patron.telaCt) * 2.54).toLocaleString('es-ES', {maximumFractionDigits: 1})
 
   return (
     <main className={lateralVisible ? 'labor' : 'labor sin-lateral'}>
-      {/* NUEVO: la columna solo se dibuja si está visible */}
+      {/* la columna solo se dibuja si está visible */}
       {lateralVisible && (
         <aside className="lateral">
           <div className="cabecera">
             <button onClick={volver}>← Mis labores</button>
-            <button onClick={() => setLateralVisible(false)}>« Ocultar</button> {/* NUEVO */}
+            <button onClick={() => setLateralVisible(false)}>« Ocultar</button>
           </div>
 
           {/* Nombre del patrón */}
@@ -273,7 +290,7 @@ function App() {
 
           {/* Selector de herramienta */}
           <div className="herramientas">
-            <Herramientas herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} /> {/* NUEVO */}
+            <Herramientas herramienta={herramienta} borrar={borrar} alCambiar={cambiarHerramienta} />
           </div>
 
           {/* Accesos rápidos */}
@@ -290,12 +307,16 @@ function App() {
             <button onClick={() => setMostrarPespunte(!mostrarPespunte)} style={{ gridColumn: 'span 3' }}>
               {mostrarPespunte ? 'Ocultar pespunte' : 'Mostrar pespunte'}
             </button>
+            {/* NUEVO */}
+            <button onClick={() => setMostrarMiniatura(!mostrarMiniatura)} style={{ gridColumn: 'span 3' }}>
+              {mostrarMiniatura ? 'Ocultar miniatura' : 'Mostrar miniatura'}
+            </button>
           </div>
         </aside>
       )}
 
       <section className="patron">
-        {/* NUEVO: barra compacta; index.css la enseña en pantallas pequeñas o con la columna oculta */}
+        {/* barra compacta; index.css la enseña en pantallas pequeñas o con la columna oculta */}
         <div className="barra">
           <button title="Mostrar la columna" onClick={() => setLateralVisible(true)}>
             ☰
@@ -329,7 +350,8 @@ function App() {
             control={control}
             mostrarPespunte={mostrarPespunte}
             herramienta={herramienta}
-            borrar={borrar} // NUEVO
+            borrar={borrar}
+            mostrarMiniatura={mostrarMiniatura} // NUEVO
           />
         </div>
       </section>

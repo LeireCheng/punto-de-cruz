@@ -37,7 +37,7 @@ button:disabled {
   padding: 24px;
 }
 
-/* NUEVO: cada labor en una fila: nombre (ancho), Copiar y Borrar */
+/* cada labor en una fila: nombre (ancho), Copiar y Borrar */
 .labores {
   padding: 0;
   list-style: none;
@@ -45,12 +45,13 @@ button:disabled {
 
 .labores li {
   display: flex;
+  flex-wrap: wrap; /* NUEVO: en el móvil, los botones pasan debajo del nombre */
   gap: 8px;
   margin-bottom: 8px;
 }
 
 .labores .abrir {
-  flex: 1;
+  flex: 1 1 260px; /* NUEVO: el nombre ocupa al menos 260 px */
   text-align: left;
 }
 
@@ -76,7 +77,20 @@ button:disabled {
 
 .lateral h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.1rem; /* NUEVO: antes 1.25rem */
+}
+
+/* NUEVO: texto y botones un poco más pequeños, solo en la columna */
+.lateral {
+  font-size: 0.8125rem; /* 13 px */
+}
+
+.lateral .dato {
+  font-size: 0.75rem; /* 12 px */
+}
+
+.lateral button {
+  padding: 6px 8px;
 }
 
 .dato {
@@ -138,7 +152,7 @@ button:disabled {
 /* Selector de herramientas */
 .herramientas {
   display: grid;
-  grid-template-columns: 1fr 1fr; /* NUEVO: dos columnas, para que quepa "Rectángulo" */
+  grid-template-columns: 1fr 1fr; /* dos columnas, para que quepa "Rectángulo" */
   gap: 6px;
 }
 
@@ -149,7 +163,7 @@ button:disabled {
   font-weight: 600;
 }
 
-/* NUEVO: Borrar encendido, en rojo para que se note */
+/* Borrar encendido, en rojo para que se note */
 .herramientas button.borrar,
 .barra button.borrar {
   background: #c0283c;
@@ -157,13 +171,13 @@ button:disabled {
   color: white;
 }
 
-/* NUEVO: "Mis labores" a la izquierda y "Ocultar" a la derecha */
+/* "Mis labores" a la izquierda y "Ocultar" a la derecha */
 .cabecera {
   display: flex;
   justify-content: space-between;
 }
 
-/* NUEVO: la barra compacta arriba y el patrón en el resto */
+/* la barra compacta arriba y el patrón en el resto */
 .patron {
   display: flex;
   flex-direction: column;
@@ -173,11 +187,38 @@ button:disabled {
 }
 
 .lienzo {
+  position: relative; /* NUEVO: la miniatura se coloca respecto a este hueco */
   flex: 1;
   min-height: 0;
 }
 
-/* NUEVO: barra compacta, oculta mientras se ve la columna */
+/* NUEVO: miniatura en la esquina inferior derecha del patrón */
+.miniatura {
+  position: absolute;
+  border: 2px solid white;
+  outline: 1px solid #666;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none; /* que el navegador no desplace la página al arrastrar */
+}
+
+.miniatura canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* NUEVO: rectángulo de la zona que se está viendo. La sombra enorme oscurece el resto */
+.miniatura .visible {
+  position: absolute;
+  min-width: 6px;
+  min-height: 6px;
+  border: 2px solid #1e6edc;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.25);
+}
+
+/* barra compacta, oculta mientras se ve la columna */
 .barra {
   display: none;
   flex-wrap: wrap;
@@ -191,7 +232,7 @@ button:disabled {
   font-size: 0.875rem;
 }
 
-/* NUEVO: con la columna oculta, el patrón ocupa todo el ancho y aparece la barra */
+/* con la columna oculta, el patrón ocupa todo el ancho y aparece la barra */
 .sin-lateral {
   grid-template-columns: 1fr;
 }
@@ -200,7 +241,7 @@ button:disabled {
   display: flex;
 }
 
-/* NUEVO: pantallas pequeñas (móvil en vertical u horizontal). La barra está siempre
+/* pantallas pequeñas (móvil en vertical u horizontal). La barra está siempre
    y la columna se abre por encima del patrón */
 @media (max-width: 700px), (max-height: 500px) {
   .labor {

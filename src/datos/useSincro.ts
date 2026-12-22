@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
 import { Bytes, deleteDoc, doc, onSnapshot, runTransaction } from 'firebase/firestore'
 import { auth, nube } from './firebase'
-import { db } from './db'
+import { db, type Labor } from './db'
 
 // Mezcla casilla a casilla. "base" es el progreso de la última sincronización:
 //  - si aquí la casilla ha cambiado respecto a la base, vale lo de aquí
@@ -25,20 +25,29 @@ function iguales(a: Uint8Array, b: Uint8Array): boolean {
 
 // Lee la nube, mezcla y guarda el resultado. Es una transacción: si el otro
 // dispositivo escribe justo a la vez, Firestore la repite con los datos nuevos.
-async function mezclarConNube(uid: string, id: string, titulo: string, local: Uint8Array, base: Uint8Array) {
-  const ref = doc(nube, 'usuarios', uid, 'labores', id)
+async function mezclarConNube(uid: string, labor: Labor, local: Uint8Array, base: Uint8Array) {
+  const ref = doc(nube, 'usuarios', uid, 'labores', labor.id)
+  // NUEVO: el nombre sigue la misma regla que las casillas: si lo has cambiado
+  // aquí desde la última sincronización, vale el tuyo; si no, el de la nube
+  const renombrada = labor.tituloBase !== undefined && labor.titulo !== labor.tituloBase
   return runTransaction(nube, async (t) => {
     const foto = await t.get(ref)
-    const remoto: Uint8Array | null = foto.exists() ? foto.data().hechas.toUint8Array() : null
-    const mezcla = remoto ? mezclar(local, base, remoto) : local
-    if (!remoto || !iguales(mezcla, remoto)) {
-      t.set(ref, { titulo, hechas: Bytes.fromUint8Array(mezcla), actualizado: Date.now() })
+    if (!foto.exists()) {
+      t.set(ref, { titulo: labor.titulo, hechas: Bytes.fromUint8Array(local), actualizado: Date.now() })
+      return { hechas: local, titulo: labor.titulo }
     }
-    return mezcla
+    const remoto: Uint8Array = foto.data().hechas.toUint8Array()
+    const tituloRemoto: string = foto.data().titulo
+    const hechas = mezclar(local, base, remoto)
+    const titulo = renombrada ? labor.titulo : tituloRemoto
+    if (!iguales(hechas, remoto) || titulo !== tituloRemoto) {
+      t.set(ref, { titulo, hechas: Bytes.fromUint8Array(hechas), actualizado: Date.now() })
+    }
+    return { hechas, titulo }
   })
 }
 
-// NUEVO: borra de la nube las marcas de una labor. Sin conexión, Firestore
+// borra de la nube las marcas de una labor. Sin conexión, Firestore
 // lo deja apuntado y lo hace al volver la red.
 export async function borrarDeNube(id: string) {
   const uid = auth.currentUser?.uid
@@ -50,15 +59,17 @@ export async function borrarDeNube(id: string) {
 export function useSincro(
   laborId: string | null,
   hechas: Uint8Array,
+  base: Uint8Array, // NUEVO: progreso de la última sincronización; va siempre a la par de hechas
   alRecibir: (enviado: Uint8Array, mezcla: Uint8Array) => void,
+  alRenombrar: () => void, // NUEVO: el nombre ha cambiado en el otro dispositivo
 ): string {
   const [uid, setUid] = useState<string | null>(null)
   const [estado, setEstado] = useState('')
 
   // Copia siempre al día de los datos, para leerla desde funciones que tardan
-  const actual = useRef({ laborId, hechas, alRecibir })
+  const actual = useRef({ laborId, hechas, base, alRecibir, alRenombrar })
   useEffect(() => {
-    actual.current = { laborId, hechas, alRecibir }
+    actual.current = { laborId, hechas, base, alRecibir, alRenombrar }
   })
 
   const ocupado = useRef(false) // hay una sincronización en marcha
@@ -83,16 +94,21 @@ export function useSincro(
         }
         const guardada = await db.labores.get(id)
         if (!guardada || actual.current.laborId !== id) break
-        const enviado = actual.current.hechas
-        // La primera vez no hay base: todo a 0, así se suman las marcas de los dos
-        const base = guardada.base ?? new Uint8Array(enviado.length)
+        // NUEVO: los dos salen del mismo dibujado de la pantalla. Si no fueran a la par,
+        // una marca recién llegada parecería un cambio hecho aquí y se borraría
+        const { hechas: enviado, base: baseEnviada } = actual.current
         setEstado('Sincronizando…')
-        const mezcla = await mezclarConNube(uid, id, guardada.titulo, enviado, base)
+        const { hechas: mezcla, titulo } = await mezclarConNube(uid, guardada, enviado, baseEnviada)
         if (actual.current.laborId !== id) break // se ha abierto otra labor
-        // Lo que se haya marcado durante la espera también se conserva
-        const final = mezclar(actual.current.hechas, enviado, mezcla)
+        // App lo incorpora al progreso y lo guarda en el dispositivo
         actual.current.alRecibir(enviado, mezcla)
-        await db.labores.update(id, { hechas: final, base: mezcla })
+        await db.labores.update(id, { tituloBase: titulo })
+        // NUEVO: ponemos el nombre recibido, salvo que lo hayas cambiado durante la espera
+        const ahora = await db.labores.get(id)
+        if (ahora && ahora.titulo === guardada.titulo && ahora.titulo !== titulo) {
+          await db.labores.update(id, { titulo })
+          actual.current.alRenombrar()
+        }
         setEstado('Sincronizado ✓')
       } while (repetir.current)
     } catch (err) {

@@ -4,9 +4,10 @@ import Dexie, { type EntityTable } from 'dexie'
 export interface Labor {
   id: string // huella del archivo .oxs: el mismo archivo da siempre el mismo id
   titulo: string
+  tituloBase?: string // NUEVO: nombre en la última sincronización, para saber si lo has cambiado
   oxs: string // el archivo original completo, para poder volver a abrirlo
   hechas: Uint8Array // progreso: 1 = hecha, 0 = pendiente
-  base?: Uint8Array // NUEVO: progreso en la última sincronización (no existe hasta la primera)
+  base?: Uint8Array // progreso en la última sincronización (no existe hasta la primera)
   actualizado: number // fecha del último cambio, en milisegundos
 }
 

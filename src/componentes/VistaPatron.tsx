@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type Ref } from 'react'
 import type { FormaParcial, Patron } from '../oxs/tipos'
 import { colorTexto } from '../oxs/simbolos'
+import { Miniatura } from './Miniatura' // NUEVO
 
 // el zoom y el desplazamiento los gestiona ahora este componente
 const LADO_MIN = 1 // zoom mínimo: 1 px por puntada (para ver patrones enormes enteros)
@@ -49,7 +50,7 @@ function zoomEn(v: Vista, ladoDeseado: number, px: number, py: number): Vista {
 // Herramientas de marcado. 'puntada' = la de siempre (tocar o arrastrar);
 // 'zona' = todo el trozo del mismo color; 'pincel2/3/4' = cuadrado de 2x2, 3x3 o 4x4;
 // 'linea' = recta entre donde apoyas el dedo y donde lo levantas;
-// 'rectangulo' = todo lo que queda entre esas dos esquinas (NUEVO)
+// 'rectangulo' = todo lo que queda entre esas dos esquinas
 export type Herramienta = 'puntada' | 'zona' | 'pincel2' | 'pincel3' | 'pincel4' | 'linea' | 'rectangulo'
 
 // el "mando a distancia" de la vista: funciones que App puede llamar desde sus botones
@@ -67,8 +68,9 @@ interface Props {
   hiloActivo: number | null // hilo resaltado (los demás se atenúan)
   alTerminarTrazo: (copiaAntes: Uint8Array) => void // para poder deshacer el trazo
   mostrarPespunte: boolean
-  herramienta: Herramienta | null // NUEVO: null = ninguna, un dedo desplaza el patrón
-  borrar: boolean // NUEVO: true = la herramienta desmarca
+  herramienta: Herramienta | null // null = ninguna, un dedo desplaza el patrón
+  borrar: boolean // true = la herramienta desmarca
+  mostrarMiniatura: boolean // NUEVO
   control?: Ref<ControlVista> // aquí dejamos el mando a distancia
 }
 
@@ -83,6 +85,7 @@ export function VistaPatron({
   mostrarPespunte,
   herramienta,
   borrar,
+  mostrarMiniatura,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [tamano, setTamano] = useState({ ancho: 0, alto: 0 }) // tamaño del canvas en pantalla
@@ -90,14 +93,14 @@ export function VistaPatron({
   // useRef guarda datos que NO necesitan redibujar la pantalla al cambiar
   const punteros = useRef(new Map<number, Punto>()) // dedos (o ratón) apoyados ahora mismo
   const moviendo = useRef(false) // true = el gesto actual desplaza el patrón en vez de marcar
-  // NUEVO: el trazo que se está pintando
+  // el trazo que se está pintando
   const trazo = useRef<{
     ultima: Punto | null // última celda por la que ha pasado
     inicio: Punto | null // celda donde empezó
     copia: Uint8Array // progreso de antes de empezar, por si hay que deshacerlo
     cambiado: boolean // ¿ha cambiado alguna celda?
   } | null>(null)
-  // NUEVO: línea o rectángulo a medio trazar. Solo se dibuja; se marca al levantar el dedo
+  // línea o rectángulo a medio trazar. Solo se dibuja; se marca al levantar el dedo
   const [previa, setPrevia] = useState<{ a: Punto; b: Punto; celdas: Punto[] } | null>(null)
   const encuadrado = useRef<Patron | null>(null)
 
@@ -280,7 +283,7 @@ export function VistaPatron({
       ctx.lineCap = 'butt'
     }
 
-    // 6b. NUEVO: vista previa de la línea o el rectángulo (azul al marcar, roja al borrar)
+    // 6b. vista previa de la línea o el rectángulo (azul al marcar, roja al borrar)
     if (previa) {
       ctx.fillStyle = borrar ? 'rgba(192, 40, 60, 0.45)' : 'rgba(30, 110, 220, 0.5)'
       for (const c of previa.celdas) ctx.fillRect(c.x * lado, c.y * lado, lado, lado)
@@ -433,7 +436,7 @@ export function VistaPatron({
     return resultado
   }
 
-  // NUEVO: todas las celdas del rectángulo que tiene a y b como esquinas opuestas
+  // todas las celdas del rectángulo que tiene a y b como esquinas opuestas
   function rectangulo(a: Punto, b: Punto): Punto[] {
     const celdas: Punto[] = []
     // Solo la parte que cae dentro del patrón
@@ -447,7 +450,7 @@ export function VistaPatron({
     return celdas
   }
 
-  // NUEVO: marca las celdas o, si está activado Borrar, las desmarca.
+  // marca las celdas o, si está activado Borrar, las desmarca.
   // Ya no depende de cómo estuviera la primera celda.
   function aplicar(celdas: Punto[]) {
     const t = trazo.current
@@ -468,7 +471,7 @@ export function VistaPatron({
       // La zona se marca de golpe al apoyar el dedo; mover el dedo después no hace nada
       if (t.inicio === null) aplicar(zona(destino))
     } else if (herramienta === 'linea' || herramienta === 'rectangulo') {
-      // NUEVO: de momento solo se enseña; se aplica en alLevantar
+      // de momento solo se enseña; se aplica en alLevantar
       const celdas = herramienta === 'linea' ? recta(inicio, destino) : rectangulo(inicio, destino)
       setPrevia({ a: inicio, b: destino, celdas: celdas.filter((c) => permitida(c.x, c.y)) })
     } else {
@@ -485,7 +488,7 @@ export function VistaPatron({
     const p = posicion(e)
     punteros.current.set(e.pointerId, p)
     if (punteros.current.size === 1) {
-      // NUEVO: sin herramienta, un dedo desplaza. Con el ratón también desplazan
+      // sin herramienta, un dedo desplaza. Con el ratón también desplazan
       // Ctrl + arrastrar y los botones derecho y central
       const desplazar = herramienta === null || (e.pointerType === 'mouse' && (e.ctrlKey || e.button !== 0))
       moviendo.current = desplazar
@@ -495,7 +498,7 @@ export function VistaPatron({
       // ha llegado el segundo dedo: era un gesto de desplazar o hacer zoom, no de pintar.
       // Deshacemos lo que el primer dedo haya podido marcar en ese instante.
       if (trazo.current?.cambiado) alRestaurar(trazo.current.copia)
-      setPrevia(null) // NUEVO
+      setPrevia(null)
       trazo.current = null
       moviendo.current = true
     }
@@ -537,7 +540,7 @@ export function VistaPatron({
   function alLevantar(e: PointerEvent<HTMLCanvasElement>) {
     punteros.current.delete(e.pointerId)
     if (punteros.current.size === 0) {
-      // NUEVO: ahora sí se marca la línea o el rectángulo que se estaba enseñando
+      // ahora sí se marca la línea o el rectángulo que se estaba enseñando
       // (si el sistema ha cancelado el gesto, no se marca nada)
       if (previa && e.type !== 'pointercancel') aplicar(previa.celdas)
       setPrevia(null)
@@ -560,24 +563,53 @@ export function VistaPatron({
     encajar,
   }))
 
+  // NUEVO: zona del patrón que se ve entre las reglas, en puntadas
+  const zonaVisible = {
+    x0: (vista.x + REGLA) / vista.lado,
+    y0: (vista.y + REGLA) / vista.lado,
+    x1: (vista.x + tamano.ancho - REGLA) / vista.lado,
+    y1: (vista.y + tamano.alto - REGLA) / vista.lado,
+  }
+  // La miniatura solo hace falta si queda algo fuera (0.5 = margen por el redondeo)
+  const seVeEntero =
+    zonaVisible.x0 < 0.5 &&
+    zonaVisible.y0 < 0.5 &&
+    zonaVisible.x1 > patron.ancho - 0.5 &&
+    zonaVisible.y1 > patron.alto - 0.5
+
   return (
-    <canvas
-      ref={canvasRef}
-      onPointerDown={alApoyar}
-      onPointerMove={alMover}
-      onPointerUp={alLevantar}
-      onPointerCancel={alLevantar}
-      onContextMenu={(e) => e.preventDefault()} // que el botón derecho no abra el menú
-      // ocupa todo el hueco del patrón. touchAction none: sin zoom ni scroll del navegador
-      style={{
-        display: 'block',
-        width: '100%',
-        height: '100%',
-        touchAction: 'none',
-        cursor: herramienta === null ? 'grab' : 'crosshair', // NUEVO
-        border: '1px solid #c9bfae',
-        borderRadius: 8,
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        onPointerDown={alApoyar}
+        onPointerMove={alMover}
+        onPointerUp={alLevantar}
+        onPointerCancel={alLevantar}
+        onContextMenu={(e) => e.preventDefault()} // que el botón derecho no abra el menú
+        // ocupa todo el hueco del patrón. touchAction none: sin zoom ni scroll del navegador
+        style={{
+          display: 'block',
+          width: '100%',
+          height: '100%',
+          touchAction: 'none',
+          cursor: herramienta === null ? 'grab' : 'crosshair',
+          border: '1px solid #c9bfae',
+          borderRadius: 8,
+        }}
+      />
+      {/* NUEVO */}
+      {mostrarMiniatura && !seVeEntero && tamano.ancho > 0 && (
+        <Miniatura
+          patron={patron}
+          hechas={hechas}
+          zona={zonaVisible}
+          tamanoMax={Math.min(180, 0.35 * Math.min(tamano.ancho, tamano.alto))}
+          separacion={REGLA + 6}
+          alIrA={(x, y) =>
+            setVista((v) => ({ ...v, x: x * v.lado - tamano.ancho / 2, y: y * v.lado - tamano.alto / 2 }))
+          }
+        />
+      )}
+    </>
   )
 }
