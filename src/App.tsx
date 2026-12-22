@@ -16,16 +16,6 @@ const HERRAMIENTAS: [Herramienta, string][] = [
   ['pincel4', '4×4'],
 ]
 
-// NUEVO: las herramientas y el texto de su botón
-const HERRAMIENTAS: [Herramienta, string][] = [
-  ['puntada', '✕ Puntada'],
-  ['zona', '▦ Zona'],
-  ['linea', '╱ Línea'],
-  ['pincel2', '2×2'],
-  ['pincel3', '3×3'],
-  ['pincel4', '4×4'],
-]
-
 const MAX_HISTORIAL = 50 // cuántos pasos se pueden deshacer
 
 function App() {
